@@ -81,6 +81,20 @@ def test_stream_merges_partial_by_id_and_replaces_full_state():
     assert not source.closed
 
 
+def test_stream_draft_fallback_uses_partial_state():
+    first = dict(_draft("ban", 1, "b", "x"), id="draft-x")
+    second = dict(_draft("pick", 2, "a", "y"), id="draft-y")
+    events = [
+        _envelope(1, _event("grid-started-feed")),
+        _envelope(2, _event("snapshot", full=True, games=[{"id": "one", "draftActions": [first]}])),
+        _envelope(3, _event("snapshot", games=[{"id": "one", "draftActions": [second]}])),
+    ]
+    [game] = parse_feed(io.BytesIO(_compressed(events)), {1: {"one": _game_meta()}})
+    assert [(action.kind, action.order, action.character_id) for action in game.draft] == [
+        ("ban", 1, "x"), ("pick", 2, "y"),
+    ]
+
+
 def test_stream_sessions_are_isolated_and_sequences_may_restart():
     game = {"id": "one", "teams": [{"id": "a"}, {"id": "b"}]}
     objective = _objective("player-completed-slayVoidGrub")

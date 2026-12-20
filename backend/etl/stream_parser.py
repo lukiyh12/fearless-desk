@@ -120,7 +120,6 @@ class _Session:
     def __init__(self, valid_games: dict[str, GameMeta]) -> None:
         self.valid_games = valid_games
         self.state: dict = {}
-        self.full_drafts: dict[str, tuple[DraftAction, ...]] = {}
         self.drafts: dict[str, dict[tuple[str, str, str], DraftAction]] = defaultdict(dict)
         self.objectives: dict[str, dict[str, Counter]] = defaultdict(lambda: defaultdict(Counter))
         self.sequence = -1
@@ -130,17 +129,12 @@ class _Session:
         update = event.get("seriesState")
         if update is not None and event.get("includesFullState") is True:
             self.state = update
-            self.full_drafts = {
-                game["id"]: tuple(_draft_actions(game)) for game in update.get("games", [])
-                if game["id"] in self.valid_games
-            }
         actor = event.get("actor") or {}
         actor_state = actor.get("state") or {}
         target = event.get("target") or {}
         if kind == "series-!started-game":
             game_id = str(target.get("id", ""))
             self.state["games"] = [g for g in self.state.get("games", []) if g["id"] != game_id]
-            self.full_drafts.pop(game_id, None)
             self.drafts.pop(game_id, None)
             self.objectives.pop(game_id, None)
             return
@@ -192,7 +186,7 @@ class _Session:
             meta = self.valid_games[game_id]
             duration = _duration(game)
             draft = dict(self.drafts.get(game_id, {}))
-            for action in self.full_drafts.get(game_id, ()):
+            for action in _draft_actions(game):
                 draft[_draft_key(action)] = action
             yield Game(
                 meta, duration,
