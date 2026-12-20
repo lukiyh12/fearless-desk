@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from .meta_loader import Metadata, load_metadata
 from .schema import Game
@@ -259,6 +260,18 @@ def build_cache(data_dir: Path, max_series: int | None = None, fast_meta_only: b
     }
 
 
+def _write_cache(path: Path, cache: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    try:
+        with temporary as destination:
+            json.dump(cache, destination, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            destination.write("\n")
+        os.replace(temporary.name, path)
+    finally:
+        Path(temporary.name).unlink(missing_ok=True)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Build the local GRID LoL analytics cache.")
     parser.add_argument("--data-dir", type=Path,
@@ -279,10 +292,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.fast_meta_only:
             print(json.dumps(cache["coverage"]))
         else:
-            args.out.parent.mkdir(parents=True, exist_ok=True)
-            with args.out.open("w", encoding="utf-8") as destination:
-                json.dump(cache, destination, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-                destination.write("\n")
+            _write_cache(args.out, cache)
             print(f"Wrote {args.out} ({cache['coverage']['valid_games']} valid games)")
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{parser.prog}: {exc}\n")

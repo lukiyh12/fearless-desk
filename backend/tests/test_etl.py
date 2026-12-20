@@ -241,6 +241,23 @@ def test_fast_meta_only_uses_env_and_never_opens_feeds_or_writes(dataset, monkey
     assert not out.exists()
 
 
+def test_invalid_cache_serialization_preserves_previous_cache(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    destination = repo / "data_cache" / "lol_analytics.json"
+    destination.parent.mkdir(parents=True)
+    original = '{"coverage":{"valid_games":1}}\n'
+    destination.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(build_cache, "_REPO_ROOT", repo)
+    monkeypatch.setattr(build_cache, "build_cache", lambda *_: {"unsupported": float("nan")})
+
+    with pytest.raises(SystemExit) as error:
+        build_cache.main(["--data-dir", str(tmp_path), "--out", str(destination)])
+
+    assert error.value.code == 1
+    assert destination.read_text(encoding="utf-8") == original
+    assert list(destination.parent.iterdir()) == [destination]
+
+
 def test_license_guard_rejects_tracked_and_staged_paths(tmp_path):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
