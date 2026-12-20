@@ -65,17 +65,22 @@ def build_demo_fixture():
         for home, away in combinations(range(len(teams)), 2):
             series_number = len(series) + 1
             series_games = []
+            locked = set()
             for index in range(3):
                 blue, red = (home, away) if (index + repeat) % 2 == 0 else (away, home)
                 sides = {"blue": teams[blue], "red": teams[red]}
                 win_side = "blue" if (series_number + index) % 3 else "red"
-                picks = {
-                    side: [pool[team_index * 3 + (index + role_index) % 3]
-                           for role_index, pool in enumerate(POOLS)]
-                    for side, team_index in (("blue", blue), ("red", red))
-                }
-                picked = set(picks["blue"] + picks["red"])
-                candidate_bans = [name for name in roles if name not in picked]
+                picks = {"blue": [], "red": []}
+                picked = set()
+                for side, team_index in (("blue", blue), ("red", red)):
+                    for role_index, pool in enumerate(POOLS):
+                        name = next(
+                            name for name in _pick_order(pool, team_index, index + role_index)
+                            if name not in locked and name not in picked
+                        )
+                        picks[side].append(name)
+                        picked.add(name)
+                candidate_bans = [name for name in roles if name not in picked and name not in locked]
                 offset = (series_number * 3 + index * 7) % len(candidate_bans)
                 banned = (candidate_bans[offset:] + candidate_bans[:offset])[:10]
                 bans = {"blue": banned[::2], "red": banned[1::2]}
@@ -120,6 +125,7 @@ def build_demo_fixture():
                     "winner_team_id": sides[win_side]["team_id"],
                     "bans": _actions(BAN_ORDER, bans, sides), "picks": _actions(PICK_ORDER, picks, sides, players=True),
                 })
+                locked.update(picked)
             series.append({
                 "series_id": f"demo-{series_number}", "event": EVENT,
                 "scheduled_start": DATE, "games": series_games,
@@ -162,6 +168,13 @@ def build_demo_fixture():
         },
         "teams": teams, "champions": champions, "series_drafts": series,
     }
+
+
+def _pick_order(pool, team_index, offset):
+    start = team_index * 3
+    comfort = pool[start:start + 3]
+    offset %= len(comfort)
+    return comfort[offset:] + comfort[:offset] + pool[len(TEAMS) * 3:]
 
 
 def _ban_summary(counts, field, games):

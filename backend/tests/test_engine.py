@@ -19,6 +19,19 @@ def evaluate(cache, **state):
     return evaluate_draft(draft, *cache["teams"][:2], cache["champions"], cache["coverage"]["valid_games"])
 
 
+def test_synthetic_series_drafts_respect_fearless_locks(cache):
+    assert cache["series_drafts"]
+    for series in cache["series_drafts"]:
+        locked = set()
+        for game in series["games"]:
+            bans = {action["character_name"] for action in game["bans"]}
+            picks = {action["character_name"] for action in game["picks"]}
+            assert len(bans) == len(picks) == 10
+            assert not bans & picks
+            assert not locked & (picks | bans), (series["series_id"], game["game_number"])
+            locked.update(picks)
+
+
 def test_scouting_side_splits_and_rankings(cache):
     team = cache["teams"][0]
     dossier = build_scouting(team)
@@ -84,11 +97,11 @@ def test_single_game_picks_do_not_count_as_comfort(cache):
 
 def test_recommendations_are_legal_ranked_and_have_pair_evidence(cache):
     result = evaluate(cache, game_number=2, prior_games_picks=[["Vi"]],
-                      blue_picks=["Aatrox"], red_picks=["Renekton"], blue_bans=["Poppy"])
+                      blue_picks=["Jax"], red_picks=["Ornn"], blue_bans=["Poppy"])
     for action in ("recommended_bans", "recommended_picks"):
         recommendations = result[action]
         assert len(recommendations) == 5
-        assert not {"Vi", "Aatrox", "Renekton", "Poppy"}.intersection(r["champion"] for r in recommendations)
+        assert not {"Vi", "Jax", "Ornn", "Poppy"}.intersection(r["champion"] for r in recommendations)
         assert [r["score"] for r in recommendations] == sorted((r["score"] for r in recommendations), reverse=True)
         for row in recommendations:
             assert row["reason"].startswith("Red")
