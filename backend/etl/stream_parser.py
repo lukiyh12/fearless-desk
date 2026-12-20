@@ -7,6 +7,7 @@ from typing import BinaryIO, Iterator
 
 import zstandard
 
+from .role_inference import assign_team_roles
 from .schema import DraftAction, Game, GameMeta, Player, Team
 
 _ROLE_NAMES = {
@@ -71,13 +72,35 @@ def _roles(player: dict) -> tuple[str, ...]:
     return tuple(dict.fromkeys(role for role in normalized if role))
 
 
-def _player(player: dict, team_kills: float) -> Player:
+def _team_objectives(team: dict) -> Counter:
+    counts: Counter = Counter()
+    for entry in team.get("objectives") or ():
+        if not isinstance(entry, dict):
+            continue
+        kind = entry.get("type") or ""
+        completion = int(entry.get("completionCount") or 0)
+        if completion <= 0:
+            continue
+        if kind == "slayVoidGrub":
+            counts["voidgrubs"] += completion
+        elif kind == "destroyTower":
+            counts["towers"] += completion
+        elif kind == "slayDragon":
+            counts["dragons"] += completion
+        elif kind == "slayElderDragon":
+            counts["elder_dragons"] += completion
+        elif f"player-completed-{kind}" in _LEGACY_DRAGONS:
+            counts["legacy_dragons"] += completion
+    return counts
+
+
+def _player(player: dict, team_kills: float, roles: tuple[str, ...] | None = None) -> Player:
     champion = player.get("character") or {}
     kp = player.get("killParticipation")
     if kp is None and team_kills:
         kp = 100 * ((player.get("kills") or 0) + (player.get("killAssistsGiven") or 0)) / team_kills
     return Player(
-        str(player["id"]), player.get("name") or "", _roles(player),
+        str(player["id"]), player.get("name") or "", roles if roles is not None else _roles(player),
         str(champion.get("id") or ""), champion.get("name") or "",
         float(player.get("kdaRatio") or 0), float(kp or 0),
         float(player.get("damagePercentage") or 0), float(player.get("visionScore") or 0),
@@ -89,13 +112,22 @@ def _team(team: dict, game: GameMeta, duration: float, counts: Counter) -> Team:
     vision = team.get("visionScorePerMinute")
     if vision is None and duration:
         vision = (team.get("visionScore") or 0) * 60 / duration
+    raw_players = team.get("players", [])
+    role_map = assign_team_roles(raw_players)
+    obj_counts = _team_objectives(team)
+    voidgrubs = obj_counts["voidgrubs"] or counts["voidgrubs"]
+    base_dragons = obj_counts["dragons"] or obj_counts["legacy_dragons"] or counts["dragons"] or counts["legacy_dragons"]
+    dragons = base_dragons + obj_counts["elder_dragons"]
+    towers = obj_counts["towers"] or counts["towers"] or int(team.get("structuresDestroyed") or 0)
     return Team(
         team_id, team.get("name") or "",
         (team.get("side") or game.sides.get(team_id, "")).lower(),
         team.get("won", team_id == game.winner) is True,
-        tuple(_player(player, team.get("kills") or 0) for player in team.get("players", [])),
-        team.get("firstKill") is True, counts["voidgrubs"],
-        counts["dragons"] or counts["legacy_dragons"], counts["towers"],
+        tuple(
+            _player(player, team.get("kills") or 0, role_map.get(str(player["id"]), ()))
+            for player in raw_players
+        ),
+        team.get("firstKill") is True, voidgrubs, dragons, towers,
         bool(team.get("baronPowerPlays")),
         float(team.get("moneyDifference") or 0), float(vision or 0),
         float(team.get("damagePerMinute") or 0),
@@ -146,7 +178,12 @@ class _Session:
         if objective_kind or draft_kind:
             games = (update or {}).get("games", [])
             actor_game = (actor_state.get("game") or {}).get("id")
-            game_id = str(actor_game or (games[0]["id"] if len(games) == 1 else ""))
+            if actor_game is not None and str(actor_game) in self.valid_games:
+                game_id = str(actor_game)
+            elif len(games) == 1 and str(games[0].get("id", "")) in self.valid_games:
+                game_id = str(games[0]["id"])
+            else:
+                game_id = ""
             if game_id in self.valid_games:
                 if objective_kind:
                     team_id = str(actor_state.get("teamId") or "")
@@ -186,13 +223,13 @@ class _Session:
             meta = self.valid_games[game_id]
             duration = _duration(game)
             draft = dict(self.drafts.get(game_id, {}))
-            for action in _draft_actions(game):
-                draft[_draft_key(action)] = action
+            for draft_item in _draft_actions(game):
+                draft[_draft_key(draft_item)] = draft_item
             yield Game(
                 meta, duration,
                 tuple(_team(team, meta, duration, self.objectives[game_id][str(team["id"])])
                       for team in game.get("teams", [])),
-                tuple(sorted(draft.values(), key=lambda action: action.order)),
+                tuple(sorted(draft.values(), key=lambda draft_item: draft_item.order)),
             )
 
 

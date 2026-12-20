@@ -171,17 +171,17 @@ export function ScoutingDossier({
     },
     {
       label: 'Vision / Min',
-      pNorm: Math.min(100, (primaryStats.macro.avg_vision_per_min / 4.5) * 100),
-      oNorm: Math.min(100, (oppStats.macro.avg_vision_per_min / 4.5) * 100),
+      pNorm: Math.min(100, (primaryStats.macro.avg_vision_per_min / Math.max(4.5, primaryStats.macro.avg_vision_per_min, oppStats.macro.avg_vision_per_min) ) * 100),
+      oNorm: Math.min(100, (oppStats.macro.avg_vision_per_min / Math.max(4.5, primaryStats.macro.avg_vision_per_min, oppStats.macro.avg_vision_per_min) ) * 100),
       pLabel: primaryStats.macro.avg_vision_per_min.toFixed(2),
       oLabel: oppStats.macro.avg_vision_per_min.toFixed(2),
     },
     {
-      label: 'Team DPM',
-      pNorm: Math.min(100, (primaryStats.macro.avg_dpm / 3200) * 100),
-      oNorm: Math.min(100, (oppStats.macro.avg_dpm / 3200) * 100),
-      pLabel: `${Math.round(primaryStats.macro.avg_dpm)}`,
-      oLabel: `${Math.round(oppStats.macro.avg_dpm)}`,
+      label: 'Total DPM',
+      pNorm: Math.min(100, (primaryStats.macro.avg_dpm / Math.max(3200, primaryStats.macro.avg_dpm, oppStats.macro.avg_dpm)) * 100),
+      oNorm: Math.min(100, (oppStats.macro.avg_dpm / Math.max(3200, primaryStats.macro.avg_dpm, oppStats.macro.avg_dpm)) * 100),
+      pLabel: Math.round(primaryStats.macro.avg_dpm).toLocaleString(),
+      oLabel: Math.round(oppStats.macro.avg_dpm).toLocaleString(),
     },
   ];
 
@@ -330,10 +330,10 @@ export function ScoutingDossier({
         />
         <KpiCard
           icon={<Flame className="h-4 w-4 text-rose-400" />}
-          label="Team DPM"
+          label="Total DPM (All Targets)"
           value={Math.round(primaryStats.macro.avg_dpm).toLocaleString()}
-          sub={`Opp: ${Math.round(oppStats.macro.avg_dpm).toLocaleString()}`}
-          delta={`${primaryStats.macro.avg_dpm >= oppStats.macro.avg_dpm ? '+' : ''}${Math.round(primaryStats.macro.avg_dpm - oppStats.macro.avg_dpm)} DPM`}
+          sub={`Opp: ${Math.round(oppStats.macro.avg_dpm).toLocaleString()} · GRID`}
+          delta={`${primaryStats.macro.avg_dpm >= oppStats.macro.avg_dpm ? '+' : ''}${Math.round(primaryStats.macro.avg_dpm - oppStats.macro.avg_dpm).toLocaleString()} DPM`}
           positive={primaryStats.macro.avg_dpm >= oppStats.macro.avg_dpm}
         />
       </section>

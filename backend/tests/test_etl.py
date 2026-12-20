@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import os
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -279,7 +280,9 @@ def test_license_guard_rejects_tracked_and_staged_paths(tmp_path):
     script.write_bytes((Path(__file__).resolve().parents[2] / "scripts" / script.name).read_bytes())
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     blocked = [
-        "a.zst", "b.jsonl", "nested/meta/c\n.csv", "series.csv", "lol/series.csv",
+        "a.zst", "b.jsonl",
+        "nested/meta/c.csv" if os.name == "nt" else "nested/meta/c\n.csv",
+        "series.csv", "lol/series.csv",
         "data_cache/cache.json", "stl-hackathon-2026-grid-starter/README.md",
     ]
     for name in blocked + ["safe.py"]:
@@ -293,3 +296,78 @@ def test_license_guard_rejects_tracked_and_staged_paths(tmp_path):
     assert result.returncode == 1
     assert all(json.dumps(name) in result.stderr for name in blocked)
     assert "safe.py" not in result.stderr
+
+
+def test_team_objectives_and_role_inference_from_real_grid_shape():
+    from backend.etl.role_inference import assign_team_roles
+
+    players = [
+        {
+            "id": "p1", "name": "TopPlayer", "roles": [], "character": {"name": "K'Sante"},
+            "unitKills": [{"unitName": "minion", "count": 240}], "visionScore": 30.0,
+            "inventory": {"items": [{"name": "Unleashed Teleport (Top Lane Quest Reward)"}]},
+            "objectives": [],
+        },
+        {
+            "id": "p2", "name": "JgPlayer", "roles": [], "character": {"name": "Sejuani"},
+            "unitKills": [{"unitName": "neutralMinion", "count": 195}, {"unitName": "minion", "count": 22}],
+            "visionScore": 62.0,
+            "inventory": {"items": [{"name": "Jungle Quest Reward"}]},
+            "objectives": [{"type": "slayRiftScuttlerTop", "completionCount": 5}, {"type": "slayVoidGrub", "completionCount": 3}],
+        },
+        {
+            "id": "p3", "name": "MidPlayer", "roles": [], "character": {"name": "Azir"},
+            "unitKills": [{"unitName": "minion", "count": 275}], "visionScore": 44.0,
+            "inventory": {"items": [{"name": "Mid Lane Quest Reward"}]},
+            "objectives": [],
+        },
+        {
+            "id": "p4", "name": "BotPlayer", "roles": [], "character": {"name": "Varus"},
+            "unitKills": [{"unitName": "minion", "count": 305}], "visionScore": 36.0,
+            "inventory": {"items": [{"name": "Infinity Edge"}]},
+            "objectives": [],
+        },
+        {
+            "id": "p5", "name": "SupPlayer", "roles": [], "character": {"name": "Rell"},
+            "unitKills": [{"unitName": "minion", "count": 28}], "visionScore": 124.0,
+            "inventory": {"items": [{"name": "Celestial Opposition"}]},
+            "objectives": [],
+        },
+    ]
+    roles = assign_team_roles(players)
+    assert roles == {"p1": ("TOP",), "p2": ("JGL",), "p3": ("MID",), "p4": ("BOT",), "p5": ("SUP",)}
+
+    game = {
+        "id": "one", "duration": "PT30M",
+        "teams": [
+            {
+                "id": "a", "won": True, "players": players,
+                "objectives": [
+                    {"type": "slayVoidGrub", "completionCount": 3},
+                    {"type": "slayDragon", "completionCount": 2},
+                    {"type": "slayOceanDrake", "completionCount": 1},
+                    {"type": "slayInfernalDrake", "completionCount": 1},
+                    {"type": "slayElderDragon", "completionCount": 1},
+                    {"type": "destroyTower", "completionCount": 8},
+                ],
+            },
+            {"id": "b", "won": False, "players": []},
+        ],
+    }
+    # Simulate real GRID quirk where actor.state.game.id is a player ID ("p2"), not a game UUID.
+    events = [
+        _envelope(1, _event("grid-started-feed")),
+        _envelope(2, _event(
+            "player-completed-slayDragon",
+            games=[{"id": "one"}],
+            actor={"id": "p2", "state": {"teamId": "a", "game": {"id": "p2"}}},
+        )),
+        _envelope(3, _event("series-ended-game", full=True, games=[game])),
+    ]
+    [parsed] = parse_feed(io.BytesIO(_compressed(events)), {1: {"one": _game_meta()}})
+    blue = parsed.teams[0]
+    assert (blue.voidgrubs, blue.dragons, blue.towers) == (3, 3, 8)
+    assert {p.name: p.roles for p in blue.players} == {
+        "TopPlayer": ("TOP",), "JgPlayer": ("JGL",), "MidPlayer": ("MID",),
+        "BotPlayer": ("BOT",), "SupPlayer": ("SUP",),
+    }

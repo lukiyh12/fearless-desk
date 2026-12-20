@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -220,21 +221,42 @@ class _Analytics:
         ]
 
 
-def build_cache(data_dir: Path, max_series: int | None = None, fast_meta_only: bool = False) -> dict:
+def _parse_series_task(args: tuple[str, dict]) -> list[Game]:
+    feed_path, sessions = args
+    return list(parse_series(Path(feed_path), sessions))
+
+
+def build_cache(
+    data_dir: Path,
+    max_series: int | None = None,
+    fast_meta_only: bool = False,
+    workers: int = 1,
+) -> dict:
     metadata = load_metadata(data_dir, max_series)
     analytics = _Analytics(metadata)
     valid_games = 0
     patches = set()
     drafts = []
-    for series in metadata.series:
-        sessions = metadata.games.get(series.id, {})
-        if fast_meta_only:
+    if fast_meta_only:
+        for series in metadata.series:
+            sessions = metadata.games.get(series.id, {})
             for session in sessions.values():
                 valid_games += len(session)
                 patches.update(game.patch for game in session.values() if game.patch)
-        elif sessions:
+    else:
+        work = [
+            (series, str(data_dir / series.file), metadata.games[series.id])
+            for series in metadata.series
+            if metadata.games.get(series.id)
+        ]
+        if workers > 1 and len(work) > 1:
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                parsed_list = list(pool.map(_parse_series_task, [(p, s) for _, p, s in work]))
+        else:
+            parsed_list = [list(parse_series(Path(p), s)) for _, p, s in work]
+        for (series, _, _), parsed_games in zip(work, parsed_list):
             games = []
-            for game in parse_series(data_dir / series.file, sessions):
+            for game in parsed_games:
                 valid_games += 1
                 if game.meta.patch:
                     patches.add(game.meta.patch)
@@ -278,17 +300,20 @@ def main(argv: list[str] | None = None) -> None:
                         default=Path(os.environ.get("STL_DATA_DIR") or "../stl-hackathon-2026-grid-starter"))
     parser.add_argument("--out", type=Path, default=Path("data_cache/lol_analytics.json"))
     parser.add_argument("--max-series", type=int)
+    parser.add_argument("--workers", type=int, default=1, help="Parallel worker processes for feed parsing.")
     parser.add_argument("--fast-meta-only", action="store_true",
                         help="Report CSV coverage without opening feeds or writing an analytics cache.")
     args = parser.parse_args(argv)
     if args.max_series is not None and args.max_series < 0:
         parser.error("--max-series must be non-negative")
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
     if args.data_dir.resolve().is_relative_to(_REPO_ROOT):
         parser.error("--data-dir must be outside the repository")
     if not args.fast_meta_only and not args.out.resolve().is_relative_to(_REPO_ROOT / "data_cache"):
         parser.error("--out must be inside the repository's gitignored data_cache directory")
     try:
-        cache = build_cache(args.data_dir, args.max_series, args.fast_meta_only)
+        cache = build_cache(args.data_dir, args.max_series, args.fast_meta_only, args.workers)
         if args.fast_meta_only:
             print(json.dumps(cache["coverage"]))
         else:

@@ -40,6 +40,7 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
   const [coverage, setCoverage] = useState<CoverageInfo>(SYNTHETIC_COVERAGE);
   const [teams, setTeams] = useState<TeamAnalytics[]>(SYNTHETIC_TEAMS);
   const [champions, setChampions] = useState<ChampionMeta[]>(SYNTHETIC_CHAMPIONS);
+  const [hydrated, setHydrated] = useState<boolean>(false);
 
   // Scouting state (Cloud9 Kia preset first)
   const [primaryTeamId, setPrimaryTeamId] = useState<string>(SYNTHETIC_TEAMS[0].team_id);
@@ -80,13 +81,19 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
         setPrimaryTeamId(loadedTeams[0].team_id);
         setBlueTeamId(loadedTeams[0].team_id);
         if (loadedTeams.length > 1) {
-          setOpponentTeamId(loadedTeams[1].team_id);
-          setRedTeamId(loadedTeams[1].team_id);
+          const rival =
+            health.data_source === 'grid_local'
+              ? loadedTeams.find((t) => /flyquest/i.test(t.name) && t.team_id !== loadedTeams[0].team_id) ??
+                loadedTeams[1]
+              : loadedTeams[1];
+          setOpponentTeamId(rival.team_id);
+          setRedTeamId(rival.team_id);
         }
       }
       if (loadedChamps.length > 0) {
         setChampions(loadedChamps);
       }
+      setHydrated(true);
     }
     void hydrate();
     return () => {
@@ -96,6 +103,7 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
 
   // Fetch scouting insights for Scouting Dossier focus team and active Draft Blue/Red teams
   useEffect(() => {
+    if (!hydrated) return;
     let cancelled = false;
     async function loadScouting() {
       const [pRes, bRes, rRes] = await Promise.all([
@@ -112,7 +120,7 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
     return () => {
       cancelled = true;
     };
-  }, [client, primaryTeamId, blueTeamId, redTeamId]);
+  }, [client, hydrated, primaryTeamId, blueTeamId, redTeamId]);
 
   const currentDraft = seriesDrafts[activeGame - 1];
 
@@ -146,7 +154,7 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
   const [liveEvaluation, setLiveEvaluation] = useState<DraftEvaluateResponse | null>(null);
 
   useEffect(() => {
-    if (dataSource !== 'grid_local') {
+    if (!hydrated || dataSource !== 'grid_local') {
       setLiveEvaluation(null);
       return;
     }
@@ -157,7 +165,7 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
     return () => {
       cancelled = true;
     };
-  }, [client, dataSource, draftRequest]);
+  }, [client, hydrated, dataSource, draftRequest]);
 
   const evaluation = liveEvaluation ?? localEvaluation;
 
@@ -169,7 +177,7 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
   const [liveBrief, setLiveBrief] = useState<string | null>(null);
 
   useEffect(() => {
-    if (dataSource !== 'grid_local') {
+    if (!hydrated || dataSource !== 'grid_local') {
       setLiveBrief(null);
       return;
     }
@@ -180,7 +188,7 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
     return () => {
       cancelled = true;
     };
-  }, [client, dataSource, draftRequest]);
+  }, [client, hydrated, dataSource, draftRequest]);
 
   const briefMarkdown = liveBrief ?? localBrief;
 

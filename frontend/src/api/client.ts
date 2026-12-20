@@ -21,6 +21,44 @@ import type {
 
 const DEFAULT_API_URL = 'http://localhost:8000';
 
+const TEAM_TAGS: Array<[RegExp, string]> = [
+  [/cloud9/i, 'C9'],
+  [/flyquest/i, 'FLY'],
+  [/team liquid/i, 'TL'],
+  [/100 thieves/i, '100T'],
+  [/gen\.g/i, 'GEN'],
+  [/^t1$/i, 'T1'],
+  [/hanwha life/i, 'HLE'],
+  [/dplus kia/i, 'DK'],
+  [/kt rolster/i, 'KT'],
+  [/^g2\b/i, 'G2'],
+  [/fnatic/i, 'FNC'],
+  [/karmine corp blue/i, 'KCB'],
+  [/karmine corp/i, 'KC'],
+  [/^lyon$/i, 'LYON'],
+  [/^loud$/i, 'LLL'],
+  [/shopify rebellion/i, 'SR'],
+  [/dignitas/i, 'DIG'],
+  [/sentinels/i, 'SEN'],
+  [/bnk fearx/i, 'BFX'],
+  [/nongshim/i, 'NS'],
+  [/brion/i, 'BRO'],
+  [/^drx$/i, 'DRX'],
+  [/dn freecs/i, 'DNF'],
+  [/movistar koi/i, 'MKOI'],
+  [/team vitality/i, 'VIT'],
+  [/team heretics/i, 'TH'],
+  [/giantx/i, 'GX'],
+  [/sk gaming/i, 'SK'],
+  [/natus vincere/i, 'NAVI'],
+];
+
+function deriveTeamTag(name: string): string {
+  const hit = TEAM_TAGS.find(([re]) => re.test(name.trim()));
+  if (hit) return hit[1];
+  return name.slice(0, 3).toUpperCase();
+}
+
 export function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_URL as string | undefined;
   return (configured && configured.trim() ? configured.trim() : DEFAULT_API_URL).replace(/\/+$/, '');
@@ -102,7 +140,8 @@ function normalizeEvaluateResponse(
           : Math.max(remainingCount, remainingChamps.length);
     const status = normalizeStatus(a.status ?? a.severity, remainingCount);
     const role = (typeof a.role === 'string' ? a.role.toUpperCase() : 'MID') as Role;
-    const playerName = String(a.player_name ?? a.player ?? role);
+    const rolePlayer = team?.players.find((p) => p.primary_role === role)?.name;
+    const playerName = String(a.player_name ?? a.player ?? rolePlayer ?? role);
 
     return {
       team_id: teamId,
@@ -204,7 +243,7 @@ export function createApiClient(baseUrl = getApiBaseUrl()): FearlessApiClient {
         if (Array.isArray(list) && list.length > 0) {
           cachedTeams = list.map((t) => ({
             ...t,
-            tag: t.tag ?? t.name.slice(0, 3).toUpperCase(),
+            tag: t.tag ?? deriveTeamTag(t.name),
             region: t.region ?? (t.events?.[0]?.split(' ')[0] || 'PRO'),
           }));
           return cachedTeams;
@@ -218,11 +257,45 @@ export function createApiClient(baseUrl = getApiBaseUrl()): FearlessApiClient {
     async getTeamScouting(teamId: string): Promise<TeamScoutingResponse> {
       if (await isBackendReachable()) {
         try {
-          const res = await fetchJsonWithTimeout<TeamScoutingResponse>(
+          const raw = await fetchJsonWithTimeout<Record<string, unknown>>(
             `${baseUrl}/api/teams/${encodeURIComponent(teamId)}/scouting`,
           );
-          if (res && res.how_to_win) {
-            return res;
+          if (raw && Array.isArray(raw.how_to_win)) {
+            const actionMap: Record<string, TeamScoutingResponse['how_to_win'][number]['action_type']> = {
+              side_select: 'SIDE',
+              objective_setup: 'OBJECTIVE',
+              ban_priority: 'BAN',
+              champion_pool: 'FEARLESS',
+              game_tempo: 'MACRO',
+              BAN: 'BAN',
+              OBJECTIVE: 'OBJECTIVE',
+              EARLY: 'EARLY',
+              MACRO: 'MACRO',
+              FEARLESS: 'FEARLESS',
+              SIDE: 'SIDE',
+            };
+            const rawTeam = (
+              raw.team && typeof raw.team === 'object' ? raw.team : raw
+            ) as Partial<TeamAnalytics>;
+            const name = String(rawTeam.name ?? teamId);
+            const normalizedTeam: TeamAnalytics = {
+              ...(rawTeam as TeamAnalytics),
+              tag: rawTeam.tag ?? deriveTeamTag(name),
+              region: rawTeam.region ?? (rawTeam.events?.[0]?.split(' ')[0] || 'PRO'),
+            };
+            const insights = (raw.how_to_win as Array<Record<string, unknown>>).map((ins) => {
+              const rawAction = String(ins.action_type ?? 'MACRO');
+              const conf = String(ins.confidence ?? 'medium').toLowerCase();
+              return {
+                title: String(ins.title ?? ''),
+                summary: String(ins.summary ?? ''),
+                evidence: String(ins.evidence ?? ''),
+                sample_size: typeof ins.sample_size === 'number' ? ins.sample_size : 0,
+                confidence: (conf === 'high' || conf === 'low' ? conf : 'medium') as 'high' | 'medium' | 'low',
+                action_type: actionMap[rawAction] ?? 'MACRO',
+              };
+            });
+            return { team: normalizedTeam, how_to_win: insights };
           }
         } catch {
           // Fall back cleanly to local scouting calculation
