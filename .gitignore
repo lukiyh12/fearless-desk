@@ -1,0 +1,42 @@
+# GRID official hackathon data — NEVER COMMIT OR PUSH (redistribution prohibited)
+stl-hackathon-2026-grid-starter/
+*.jsonl.zst
+*.zst
+*.jsonl
+data_cache/
+grid_data/
+meta/
+lol/
+val/
+val-ability-supplements/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Frontend
+node_modules/
+dist/
+coverage/
+.vite/
+
+# OS / Editor volatile state (keep .idea/, .junie/, .air/ project evidence!)
+.DS_Store
+Thumbs.db
+.idea/workspace.xml
+.idea/shelf/
+.idea/tasks.xml
+.idea/httpRequests/
+.idea/dataSources.local.xml
