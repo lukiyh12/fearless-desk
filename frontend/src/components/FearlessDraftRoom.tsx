@@ -21,6 +21,7 @@ import type {
   DepletionStatus,
   DraftEvaluateResponse,
   GameDraftState,
+  Role,
   SeriesFormat,
   TeamAnalytics,
 } from '../types/fearless';
@@ -127,32 +128,43 @@ export function FearlessDraftRoom({
     setDrawerSlot(null);
   };
 
-  const handleApplyRecommendation = (champName: string, kind: 'ban' | 'pick') => {
+  const handleApplyRecommendation = (champName: string, kind: 'ban' | 'pick', role: Role) => {
     const blueSlots = kind === 'ban' ? currentDraft.blueBans : currentDraft.bluePicks;
     const redSlots = kind === 'ban' ? currentDraft.redBans : currentDraft.redPicks;
 
-    const blueEmptyIdx = blueSlots.findIndex((s) => s === null);
-    const redEmptyIdx = redSlots.findIndex((s) => s === null);
-
-    // Prefer whichever side has fewer filled slots (or blue first on tie)
     const blueFilled = blueSlots.filter(Boolean).length;
     const redFilled = redSlots.filter(Boolean).length;
+    const preferredSide: 'blue' | 'red' = blueFilled <= redFilled ? 'blue' : 'red';
+    const secondarySide: 'blue' | 'red' = preferredSide === 'blue' ? 'red' : 'blue';
+
+    const findSlotForSide = (side: 'blue' | 'red'): number => {
+      const slots = side === 'blue' ? blueSlots : redSlots;
+      if (kind === 'pick') {
+        const roleIdx = ROLES.indexOf(role);
+        if (roleIdx !== -1 && slots[roleIdx] === null) {
+          return roleIdx;
+        }
+      }
+      return slots.findIndex((s) => s === null);
+    };
 
     let targetSide: 'blue' | 'red' | null = null;
-    let targetIdx = -1;
-
-    if (blueEmptyIdx !== -1 && (blueFilled <= redFilled || redEmptyIdx === -1)) {
-      targetSide = 'blue';
-      targetIdx = blueEmptyIdx;
-    } else if (redEmptyIdx !== -1) {
-      targetSide = 'red';
-      targetIdx = redEmptyIdx;
+    let targetIdx = findSlotForSide(preferredSide);
+    if (targetIdx !== -1) {
+      targetSide = preferredSide;
+    } else {
+      targetIdx = findSlotForSide(secondarySide);
+      if (targetIdx !== -1) {
+        targetSide = secondarySide;
+      }
     }
 
     if (targetSide && targetIdx !== -1) {
       onUpdateSlot(gameIdx, targetSide, kind, targetIdx, champName);
       setApplyFeedback(
-        `Applied ${champName} to ${targetSide === 'blue' ? 'Blue' : 'Red'} ${kind === 'ban' ? `Ban ${targetIdx + 1}` : `Pick ${targetIdx + 1}`}`,
+        `Applied ${champName} to ${targetSide === 'blue' ? 'Blue' : 'Red'} ${
+          kind === 'ban' ? `Ban ${targetIdx + 1}` : `Pick ${targetIdx + 1} (${ROLES[targetIdx]})`
+        }`,
       );
       window.setTimeout(() => setApplyFeedback(null), 2600);
     }
@@ -565,7 +577,11 @@ export function FearlessDraftRoom({
                       <button
                         type="button"
                         onClick={() =>
-                          handleApplyRecommendation(rec.champion, recTab === 'bans' ? 'ban' : 'pick')
+                          handleApplyRecommendation(
+                            rec.champion,
+                            recTab === 'bans' ? 'ban' : 'pick',
+                            rec.role,
+                          )
                         }
                         className="inline-flex items-center gap-1 rounded-md border border-[#00AEEF]/40 bg-[#00AEEF]/15 px-2 py-1 text-[11px] font-bold text-[#7DD3FC] transition hover:bg-[#00AEEF] hover:text-[#06101B]"
                       >
