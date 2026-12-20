@@ -1,0 +1,186 @@
+import { SYNTHETIC_CHAMPIONS, SYNTHETIC_COVERAGE, SYNTHETIC_TEAMS } from '../data/demoData';
+import {
+  computeTeamScoutingLocally,
+  evaluateDraftLocally,
+  generateBriefLocally,
+} from '../engine/localEvaluator';
+import type {
+  BriefExportRequest,
+  BriefExportResponse,
+  ChampionMeta,
+  DraftEvaluateRequest,
+  DraftEvaluateResponse,
+  HealthResponse,
+  TeamAnalytics,
+  TeamScoutingResponse,
+} from '../types/fearless';
+
+const DEFAULT_API_URL = 'http://localhost:8000';
+
+export function getApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_API_URL as string | undefined;
+  return (configured && configured.trim() ? configured.trim() : DEFAULT_API_URL).replace(/\/+$/, '');
+}
+
+async function fetchJsonWithTimeout<T>(url: string, init?: RequestInit, timeoutMs = 1500): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init?.headers ?? {}),
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    }
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface FearlessApiClient {
+  getHealth: () => Promise<HealthResponse>;
+  getTeams: () => Promise<TeamAnalytics[]>;
+  getTeamScouting: (teamId: string) => Promise<TeamScoutingResponse>;
+  getChampions: () => Promise<ChampionMeta[]>;
+  evaluateDraft: (req: DraftEvaluateRequest) => Promise<DraftEvaluateResponse>;
+  exportBrief: (req: BriefExportRequest) => Promise<BriefExportResponse>;
+}
+
+export function createApiClient(baseUrl = getApiBaseUrl()): FearlessApiClient {
+  let backendAvailable: boolean | null = null;
+  let cachedTeams: TeamAnalytics[] = SYNTHETIC_TEAMS;
+  let cachedChampions: ChampionMeta[] = SYNTHETIC_CHAMPIONS;
+
+  const isBackendReachable = async (): Promise<boolean> => {
+    if (backendAvailable !== null) return backendAvailable;
+    try {
+      await fetchJsonWithTimeout<HealthResponse>(`${baseUrl}/api/health`, undefined, 1200);
+      backendAvailable = true;
+    } catch {
+      backendAvailable = false;
+    }
+    return backendAvailable;
+  };
+
+  return {
+    async getHealth(): Promise<HealthResponse> {
+      try {
+        const res = await fetchJsonWithTimeout<HealthResponse>(`${baseUrl}/api/health`, undefined, 1200);
+        backendAvailable = true;
+        return res;
+      } catch {
+        backendAvailable = false;
+        return {
+          status: 'ok',
+          data_source: 'synthetic_demo',
+          coverage: SYNTHETIC_COVERAGE,
+        };
+      }
+    },
+
+    async getTeams(): Promise<TeamAnalytics[]> {
+      if (!(await isBackendReachable())) {
+        return SYNTHETIC_TEAMS;
+      }
+      try {
+        const raw = await fetchJsonWithTimeout<TeamAnalytics[] | { teams: TeamAnalytics[] }>(
+          `${baseUrl}/api/teams`,
+        );
+        const list = Array.isArray(raw) ? raw : raw.teams;
+        if (Array.isArray(list) && list.length > 0) {
+          cachedTeams = list.map((t) => ({
+            ...t,
+            tag: t.tag ?? t.name.slice(0, 3).toUpperCase(),
+            region: t.region ?? (t.events?.[0]?.split(' ')[0] || 'PRO'),
+          }));
+          return cachedTeams;
+        }
+      } catch {
+        backendAvailable = false;
+      }
+      return SYNTHETIC_TEAMS;
+    },
+
+    async getTeamScouting(teamId: string): Promise<TeamScoutingResponse> {
+      if (await isBackendReachable()) {
+        try {
+          const res = await fetchJsonWithTimeout<TeamScoutingResponse>(
+            `${baseUrl}/api/teams/${encodeURIComponent(teamId)}/scouting`,
+          );
+          if (res && res.how_to_win) {
+            return res;
+          }
+        } catch {
+          // Fall back cleanly to local scouting calculation
+        }
+      }
+      const team = cachedTeams.find((t) => t.team_id === teamId) ?? SYNTHETIC_TEAMS[0];
+      return computeTeamScoutingLocally(team);
+    },
+
+    async getChampions(): Promise<ChampionMeta[]> {
+      if (!(await isBackendReachable())) {
+        return SYNTHETIC_CHAMPIONS;
+      }
+      try {
+        const raw = await fetchJsonWithTimeout<ChampionMeta[] | { champions: ChampionMeta[] }>(
+          `${baseUrl}/api/champions`,
+        );
+        const list = Array.isArray(raw) ? raw : raw.champions;
+        if (Array.isArray(list) && list.length > 0) {
+          cachedChampions = list;
+          return cachedChampions;
+        }
+      } catch {
+        backendAvailable = false;
+      }
+      return SYNTHETIC_CHAMPIONS;
+    },
+
+    async evaluateDraft(req: DraftEvaluateRequest): Promise<DraftEvaluateResponse> {
+      if (await isBackendReachable()) {
+        try {
+          return await fetchJsonWithTimeout<DraftEvaluateResponse>(`${baseUrl}/api/draft/evaluate`, {
+            method: 'POST',
+            body: JSON.stringify(req),
+          });
+        } catch {
+          // Fall back cleanly to local deterministic evaluator
+        }
+      }
+      return evaluateDraftLocally(req, cachedTeams, cachedChampions);
+    },
+
+    async exportBrief(req: BriefExportRequest): Promise<BriefExportResponse> {
+      if (await isBackendReachable()) {
+        try {
+          const res = await fetchJsonWithTimeout<BriefExportResponse | { markdown: string }>(
+            `${baseUrl}/api/brief/export`,
+            {
+              method: 'POST',
+              body: JSON.stringify(req),
+            },
+          );
+          if (res && typeof res.markdown === 'string') {
+            return {
+              markdown: res.markdown,
+              generated_at: 'generated_at' in res && res.generated_at ? res.generated_at : new Date().toISOString(),
+              data_source: 'data_source' in res && res.data_source ? res.data_source : 'grid_local',
+            };
+          }
+        } catch {
+          // Fall back to local brief export
+        }
+      }
+      return generateBriefLocally(req, cachedTeams, cachedChampions);
+    },
+  };
+}
+
+export const apiClient = createApiClient();
