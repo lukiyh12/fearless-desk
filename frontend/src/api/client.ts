@@ -8,9 +8,13 @@ import type {
   BriefExportRequest,
   BriefExportResponse,
   ChampionMeta,
+  DepletionAlert,
+  DepletionStatus,
   DraftEvaluateRequest,
   DraftEvaluateResponse,
+  DraftRecommendation,
   HealthResponse,
+  Role,
   TeamAnalytics,
   TeamScoutingResponse,
 } from '../types/fearless';
@@ -41,6 +45,110 @@ async function fetchJsonWithTimeout<T>(url: string, init?: RequestInit, timeoutM
   } finally {
     clearTimeout(timer);
   }
+}
+
+function normalizeStatus(raw: unknown, remaining: number): DepletionStatus {
+  if (typeof raw === 'string') {
+    const upper = raw.toUpperCase();
+    if (upper === 'CRITICAL' || upper === 'WARNING' || upper === 'OK') {
+      return upper;
+    }
+  }
+  if (remaining <= 0) return 'CRITICAL';
+  if (remaining <= 2) return 'WARNING';
+  return 'OK';
+}
+
+function normalizeEvaluateResponse(
+  raw: Record<string, unknown>,
+  req: DraftEvaluateRequest,
+  teams: TeamAnalytics[],
+  champions: ChampionMeta[],
+): DraftEvaluateResponse {
+  const champRoleMap = new Map<string, Role>(
+    champions.map((c) => [c.name, c.roles[0] ?? 'MID']),
+  );
+  const teamMap = new Map(teams.map((t) => [t.team_id, t]));
+
+  const rawAlerts = Array.isArray(raw.depletion_alerts)
+    ? (raw.depletion_alerts as Record<string, unknown>[])
+    : [];
+
+  const depletion_alerts: DepletionAlert[] = rawAlerts.map((a) => {
+    const teamId = String(a.team_id ?? '');
+    const team = teamMap.get(teamId);
+    const side: 'blue' | 'red' =
+      a.side === 'blue' || a.side === 'red'
+        ? a.side
+        : teamId === req.red_team_id
+          ? 'red'
+          : 'blue';
+    const remainingChamps = Array.isArray(a.remaining_champions)
+      ? (a.remaining_champions as string[])
+      : Array.isArray(a.remaining_picks)
+        ? (a.remaining_picks as string[])
+        : [];
+    const remainingCount =
+      typeof a.remaining_comfort_count === 'number'
+        ? a.remaining_comfort_count
+        : typeof a.remaining === 'number'
+          ? a.remaining
+          : remainingChamps.length;
+    const totalCount =
+      typeof a.total_comfort_count === 'number'
+        ? a.total_comfort_count
+        : typeof a.total === 'number'
+          ? a.total
+          : Math.max(remainingCount, remainingChamps.length);
+    const status = normalizeStatus(a.status ?? a.severity, remainingCount);
+    const role = (typeof a.role === 'string' ? a.role.toUpperCase() : 'MID') as Role;
+    const playerName = String(a.player_name ?? a.player ?? role);
+
+    return {
+      team_id: teamId,
+      team_name: String(a.team_name ?? team?.name ?? teamId),
+      side,
+      role,
+      player_name: playerName,
+      remaining_comfort_count: remainingCount,
+      total_comfort_count: totalCount,
+      remaining_champions: remainingChamps,
+      locked_champions: Array.isArray(a.locked_champions) ? (a.locked_champions as string[]) : [],
+      status,
+      detail:
+        typeof a.detail === 'string' && a.detail.length > 0
+          ? a.detail
+          : `${playerName} (${role}): ${remainingCount}/${totalCount} comfort picks left`,
+    };
+  });
+
+  const normalizeRecs = (list: unknown): DraftRecommendation[] => {
+    if (!Array.isArray(list)) return [];
+    return (list as Record<string, unknown>[]).map((r) => {
+      const champion = String(r.champion ?? '');
+      const role = (
+        typeof r.role === 'string' ? r.role.toUpperCase() : champRoleMap.get(champion) ?? 'MID'
+      ) as Role;
+      return {
+        champion,
+        role,
+        score: typeof r.score === 'number' ? r.score : 0,
+        reason: String(r.reason ?? ''),
+        evidence: String(r.evidence ?? ''),
+        sample_size: typeof r.sample_size === 'number' ? r.sample_size : 0,
+      };
+    });
+  };
+
+  return {
+    locked_champions: Array.isArray(raw.locked_champions)
+      ? (raw.locked_champions as string[])
+      : [],
+    depletion_alerts,
+    recommended_bans: normalizeRecs(raw.recommended_bans),
+    recommended_picks: normalizeRecs(raw.recommended_picks),
+    win_probability: raw.win_probability as DraftEvaluateResponse['win_probability'],
+  };
 }
 
 export interface FearlessApiClient {
@@ -146,10 +254,16 @@ export function createApiClient(baseUrl = getApiBaseUrl()): FearlessApiClient {
     async evaluateDraft(req: DraftEvaluateRequest): Promise<DraftEvaluateResponse> {
       if (await isBackendReachable()) {
         try {
-          return await fetchJsonWithTimeout<DraftEvaluateResponse>(`${baseUrl}/api/draft/evaluate`, {
-            method: 'POST',
-            body: JSON.stringify(req),
-          });
+          const raw = await fetchJsonWithTimeout<Record<string, unknown>>(
+            `${baseUrl}/api/draft/evaluate`,
+            {
+              method: 'POST',
+              body: JSON.stringify(req),
+            },
+          );
+          if (raw && raw.win_probability) {
+            return normalizeEvaluateResponse(raw, req, cachedTeams, cachedChampions);
+          }
         } catch {
           // Fall back cleanly to local deterministic evaluator
         }
