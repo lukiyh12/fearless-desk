@@ -47,7 +47,10 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
   const [primaryInsights, setPrimaryInsights] = useState<HowToWinInsight[]>(
     () => computeTeamScoutingLocally(SYNTHETIC_TEAMS[0]).how_to_win,
   );
-  const [opponentInsights, setOpponentInsights] = useState<HowToWinInsight[]>(
+  const [blueInsights, setBlueInsights] = useState<HowToWinInsight[]>(
+    () => computeTeamScoutingLocally(SYNTHETIC_TEAMS[0]).how_to_win,
+  );
+  const [redInsights, setRedInsights] = useState<HowToWinInsight[]>(
     () => computeTeamScoutingLocally(SYNTHETIC_TEAMS[1]).how_to_win,
   );
 
@@ -91,23 +94,25 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
     };
   }, [client]);
 
-  // Fetch scouting insights when primary or opponent changes
+  // Fetch scouting insights for Scouting Dossier focus team and active Draft Blue/Red teams
   useEffect(() => {
     let cancelled = false;
     async function loadScouting() {
-      const [pRes, oRes] = await Promise.all([
+      const [pRes, bRes, rRes] = await Promise.all([
         client.getTeamScouting(primaryTeamId),
-        client.getTeamScouting(opponentTeamId),
+        client.getTeamScouting(blueTeamId),
+        client.getTeamScouting(redTeamId),
       ]);
       if (cancelled) return;
       setPrimaryInsights(pRes.how_to_win);
-      setOpponentInsights(oRes.how_to_win);
+      setBlueInsights(bRes.how_to_win);
+      setRedInsights(rRes.how_to_win);
     }
     void loadScouting();
     return () => {
       cancelled = true;
     };
-  }, [client, primaryTeamId, opponentTeamId]);
+  }, [client, primaryTeamId, blueTeamId, redTeamId]);
 
   const currentDraft = seriesDrafts[activeGame - 1];
 
@@ -337,8 +342,8 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
             activeGame={activeGame}
             currentDraft={currentDraft}
             evaluation={evaluation}
-            opponentInsights={opponentInsights}
-            selfInsights={primaryInsights}
+            opponentInsights={redInsights}
+            selfInsights={blueInsights}
             markdown={briefMarkdown}
             dataSource={dataSource}
           />
