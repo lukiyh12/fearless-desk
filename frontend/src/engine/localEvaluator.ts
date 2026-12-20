@@ -198,16 +198,18 @@ export function evaluateDraftLocally(
     }
   }
 
-  // Determine which side is next to act for recommendations
-  const blueActsNext = req.blue_picks.length <= req.red_picks.length;
-  const actingTeam = blueActsNext ? blueTeam : redTeam;
-  const opponentTeam = blueActsNext ? redTeam : blueTeam;
-  const actingPicks = blueActsNext ? req.blue_picks : req.red_picks;
-  const opponentPicks = blueActsNext ? req.red_picks : req.blue_picks;
+  // Determine which side is next to ban vs next to pick independently
+  const blueBansNext = req.blue_bans.length <= req.red_bans.length;
+  const banOpponentTeam = blueBansNext ? redTeam : blueTeam;
+
+  const bluePicksNext = req.blue_picks.length <= req.red_picks.length;
+  const actingTeam = bluePicksNext ? blueTeam : redTeam;
+  const actingPicks = bluePicksNext ? req.blue_picks : req.red_picks;
+  const opponentPicks = bluePicksNext ? req.red_picks : req.blue_picks;
 
   const champMap = new Map(champions.map((c) => [c.name, c]));
 
-  // 2. Recommended Bans (top 5 targeting opponent mastery + meta presence + Fearless squeeze)
+  // 2. Recommended Bans (top 5 targeting the opponent of the side banning next)
   const banCandidates: DraftRecommendation[] = [];
   for (const champ of champions) {
     if (currentUsed.has(champ.name)) continue;
@@ -217,7 +219,7 @@ export function evaluateDraftLocally(
     let oppPlayerName = '';
     let oppRole: Role = champ.roles[0] ?? 'MID';
 
-    for (const player of opponentTeam.players) {
+    for (const player of banOpponentTeam.players) {
       const stat = player.champions.find((c) => c.name === champ.name);
       if (stat) {
         oppGames = stat.games;
@@ -230,12 +232,12 @@ export function evaluateDraftLocally(
 
     const oppWr = oppGames > 0 ? oppWins / oppGames : champ.games > 0 ? champ.wins / champ.games : 0.5;
     const roleDepletion = depletion_alerts.find(
-      (a) => a.team_id === opponentTeam.team_id && a.role === oppRole,
+      (a) => a.team_id === banOpponentTeam.team_id && a.role === oppRole,
     );
     const squeezeBonus =
       roleDepletion && oppGames >= 2 && roleDepletion.remaining_comfort_count <= 2 ? 18 : oppGames >= 2 ? 8 : 0;
 
-    const banTargetEntry = opponentTeam.ban_targets.find((b) => b.name === champ.name);
+    const banTargetEntry = banOpponentTeam.ban_targets.find((b) => b.name === champ.name);
     const banMagnetBonus = banTargetEntry ? banTargetEntry.ban_rate * 25 : 0;
 
     const score = round1(
@@ -249,7 +251,7 @@ export function evaluateDraftLocally(
 
     const evidence =
       oppGames > 0
-        ? `${opponentTeam.tag} ${oppWins}W–${oppGames - oppWins}L (${formatPct(oppWr)}) · Meta ${formatPct(champ.presence_rate)} pres.`
+        ? `${banOpponentTeam.tag} ${oppWins}W–${oppGames - oppWins}L (${formatPct(oppWr)}) · Meta ${formatPct(champ.presence_rate)} pres.`
         : `Meta ${champ.wins}W–${champ.games - champ.wins}L · ${formatPct(champ.ban_rate)} ban rate`;
 
     banCandidates.push({
