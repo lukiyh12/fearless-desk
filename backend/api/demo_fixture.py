@@ -10,11 +10,11 @@ DATE = "2026-01-01T00:00:00Z"
 PATCH = "26.1"
 TEAMS = (("c9", "Cloud9 Kia"), ("harbor", "Harbor Nine"), ("aurora", "Aurora Circuit"))
 POOLS = (
-    ("Aatrox", "Gnar", "Jax", "Renekton", "K'Sante", "Ornn", "Gwen", "Camille", "Rumble", "Sion"),
-    ("Sejuani", "Vi", "Viego", "Maokai", "Wukong", "Xin Zhao", "Lee Sin", "Poppy", "Skarner", "Jarvan IV"),
-    ("Ahri", "Orianna", "Azir", "Syndra", "Taliyah", "Sylas", "Hwei", "Corki", "Viktor", "LeBlanc"),
-    ("Jinx", "Kai'Sa", "Ezreal", "Varus", "Ashe", "Aphelios", "Xayah", "Kalista", "Lucian", "Sivir"),
-    ("Rakan", "Nautilus", "Leona", "Rell", "Braum", "Alistar", "Thresh", "Karma", "Lulu", "Renata Glasc"),
+    ("Aatrox", "Gnar", "Jax", "Renekton", "K'Sante", "Ornn", "Gwen", "Camille", "Rumble", "Sion", "Gragas", "Kennen"),
+    ("Sejuani", "Vi", "Viego", "Maokai", "Wukong", "Xin Zhao", "Lee Sin", "Poppy", "Skarner", "Jarvan IV", "Nocturne", "Lillia"),
+    ("Ahri", "Orianna", "Azir", "Syndra", "Taliyah", "Sylas", "Hwei", "Corki", "Viktor", "LeBlanc", "Akali", "Vex"),
+    ("Jinx", "Kai'Sa", "Ezreal", "Varus", "Ashe", "Aphelios", "Xayah", "Kalista", "Lucian", "Sivir", "Miss Fortune", "Jhin"),
+    ("Rakan", "Nautilus", "Leona", "Rell", "Braum", "Alistar", "Thresh", "Karma", "Lulu", "Renata Glasc", "Bard", "Milio"),
 )
 
 

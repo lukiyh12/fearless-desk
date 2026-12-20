@@ -3,7 +3,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.demo_fixture import build_demo_fixture
+from backend.api.demo_fixture import POOLS, build_demo_fixture
 from backend.api.main import create_app
 
 DRAFT = {"format": "bo5", "game_number": 1, "blue_team_id": "c9", "red_team_id": "harbor"}
@@ -97,6 +97,37 @@ def test_brief_leaves_future_locks_unknown(client):
     assert "**Game 2:** Aatrox" in response.text
     assert "**Game 3:** Pending results of earlier games." in response.text
     assert "**Game 4:**" not in response.text
+
+
+def test_demo_can_complete_game_five_after_four_full_drafts(client):
+    lineups = list(zip(*POOLS))
+    blue_bans, red_bans = lineups[8:10]
+    prior = []
+    for index in range(0, 8, 2):
+        blue_picks, red_picks = lineups[index:index + 2]
+        response = client.post("/api/draft/evaluate", json={
+            **DRAFT, "game_number": len(prior) + 1, "prior_games_picks": prior,
+            "blue_bans": blue_bans, "red_bans": red_bans,
+            "blue_picks": blue_picks, "red_picks": red_picks,
+        })
+        assert response.status_code == 200
+        prior.append([*blue_picks, *red_picks])
+
+    game_five = {
+        **DRAFT, "game_number": 5, "prior_games_picks": prior,
+        "blue_bans": blue_bans, "red_bans": red_bans,
+    }
+    response = client.post("/api/draft/evaluate", json=game_five)
+    assert response.status_code == 200
+    result = response.json()
+    assert len(result["locked_champions"]) == 40
+    assert result["recommended_picks"]
+    blue_picks, red_picks = lineups[10:12]
+    available = {*blue_picks, *red_picks}
+    assert all(item["champion"] in available for item in result["recommended_picks"])
+    assert client.post("/api/draft/evaluate", json={
+        **game_five, "blue_picks": blue_picks, "red_picks": red_picks,
+    }).status_code == 200
 
 
 def test_missing_teams(client):
