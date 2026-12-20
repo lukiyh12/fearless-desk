@@ -200,18 +200,31 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
   ) => {
     setSeriesDrafts((prev) =>
       prev.map((gd, idx) => {
-        if (idx !== gameIndex) return gd;
-        const next: GameDraftState = {
-          blueBans: [...gd.blueBans],
-          redBans: [...gd.redBans],
-          bluePicks: [...gd.bluePicks],
-          redPicks: [...gd.redPicks],
-        };
-        if (side === 'blue' && type === 'ban') next.blueBans[slotIndex] = champion;
-        if (side === 'red' && type === 'ban') next.redBans[slotIndex] = champion;
-        if (side === 'blue' && type === 'pick') next.bluePicks[slotIndex] = champion;
-        if (side === 'red' && type === 'pick') next.redPicks[slotIndex] = champion;
-        return next;
+        if (idx === gameIndex) {
+          const next: GameDraftState = {
+            blueBans: [...gd.blueBans],
+            redBans: [...gd.redBans],
+            bluePicks: [...gd.bluePicks],
+            redPicks: [...gd.redPicks],
+          };
+          if (side === 'blue' && type === 'ban') next.blueBans[slotIndex] = champion;
+          if (side === 'red' && type === 'ban') next.redBans[slotIndex] = champion;
+          if (side === 'blue' && type === 'pick') next.bluePicks[slotIndex] = champion;
+          if (side === 'red' && type === 'pick') next.redPicks[slotIndex] = champion;
+          return next;
+        }
+        // Fearless rule: a champion picked in an earlier game is locked out of all subsequent games
+        if (idx > gameIndex && type === 'pick' && champion !== null) {
+          const strip = (slots: (string | null)[]) =>
+            slots.map((s) => (s === champion ? null : s));
+          return {
+            blueBans: strip(gd.blueBans),
+            redBans: strip(gd.redBans),
+            bluePicks: strip(gd.bluePicks),
+            redPicks: strip(gd.redPicks),
+          };
+        }
+        return gd;
       }),
     );
   };
