@@ -1,0 +1,88 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: #0B111C;
+    color: #E2E8F0;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars for war-room panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0B111C;
+}
+::-webkit-scrollbar-thumb {
+  background: #23344F;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #334C73;
+}
+
+/* Print stylesheet for Stage Coach Brief */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    color-scheme: light !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-sheet {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .print-sheet h1,
+  .print-sheet h2,
+  .print-sheet h3,
+  .print-sheet h4,
+  .print-sheet p,
+  .print-sheet li,
+  .print-sheet td,
+  .print-sheet th,
+  .print-sheet span {
+    color: #0F172A !important;
+  }
+
+  .print-sheet .print-card {
+    background: #F8FAFC !important;
+    border: 1px solid #CBD5E1 !important;
+    break-inside: avoid;
+  }
+
+  .print-sheet .print-muted {
+    color: #475569 !important;
+  }
+}
