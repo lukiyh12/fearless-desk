@@ -273,23 +273,39 @@ export function createApiClient(baseUrl = getApiBaseUrl()): FearlessApiClient {
 
     async exportBrief(req: BriefExportRequest): Promise<BriefExportResponse> {
       if (await isBackendReachable()) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 1500);
         try {
-          const res = await fetchJsonWithTimeout<BriefExportResponse | { markdown: string }>(
-            `${baseUrl}/api/brief/export`,
-            {
-              method: 'POST',
-              body: JSON.stringify(req),
-            },
-          );
-          if (res && typeof res.markdown === 'string') {
-            return {
-              markdown: res.markdown,
-              generated_at: 'generated_at' in res && res.generated_at ? res.generated_at : new Date().toISOString(),
-              data_source: 'data_source' in res && res.data_source ? res.data_source : 'grid_local',
-            };
+          const res = await fetch(`${baseUrl}/api/brief/export`, {
+            method: 'POST',
+            signal: controller.signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(req),
+          });
+          if (res.ok) {
+            const contentType = res.headers.get('content-type') ?? '';
+            const rawText = await res.text();
+            if (contentType.includes('application/json')) {
+              const parsed = JSON.parse(rawText) as Partial<BriefExportResponse>;
+              if (typeof parsed.markdown === 'string') {
+                return {
+                  markdown: parsed.markdown,
+                  generated_at: parsed.generated_at ?? new Date().toISOString(),
+                  data_source: parsed.data_source ?? 'grid_local',
+                };
+              }
+            } else if (rawText.trim().length > 0) {
+              return {
+                markdown: rawText,
+                generated_at: new Date().toISOString(),
+                data_source: 'grid_local',
+              };
+            }
           }
         } catch {
           // Fall back to local brief export
+        } finally {
+          clearTimeout(timer);
         }
       }
       return generateBriefLocally(req, cachedTeams, cachedChampions);
