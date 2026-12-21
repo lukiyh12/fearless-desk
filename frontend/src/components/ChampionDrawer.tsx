@@ -226,7 +226,9 @@ export function ChampionDrawer({
             })}
             {filtered.length === 0 && (
               <div className="py-8 text-center text-xs text-slate-400">
-                No champions match &ldquo;{query}&rdquo; in {roleFilter}.
+                {champions.length === 0
+                  ? 'No champions are available in the current dataset.'
+                  : 'No matching champions. Try another name or role filter.'}
               </div>
             )}
           </div>

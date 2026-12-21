@@ -153,3 +153,39 @@ def test_invalid_draft_state(client, changes):
     response = client.post("/api/draft/evaluate", json={**DRAFT, **changes})
     assert response.status_code == 422
     assert response.headers["X-Data-Source"] == "synthetic_demo"
+
+
+@pytest.mark.parametrize("path", ["/api/draft/evaluate", "/api/brief/export"])
+def test_draft_error_response_shapes(client, path):
+    duplicate = client.post(path, json={**DRAFT, "blue_bans": ["Aatrox"], "red_bans": ["aatrox"]})
+    assert duplicate.status_code == 422
+    assert duplicate.json() == {"detail": "Duplicate champion in current draft: Aatrox"}
+
+    invalid_field = client.post(path, json={**DRAFT, "game_number": "1"})
+    assert invalid_field.status_code == 422
+    [error] = invalid_field.json()["detail"]
+    assert error["loc"] == ["body", "game_number"]
+    assert error["type"] == "int_type"
+
+    unknown_team = client.post(path, json={**DRAFT, "blue_team_id": "missing"})
+    assert unknown_team.status_code == 404
+    assert unknown_team.json() == {"detail": "Unknown team: missing"}
+    for response in (duplicate, invalid_field, unknown_team):
+        assert response.headers["X-Data-Source"] == "synthetic_demo"
+        assert response.headers["content-type"].startswith("application/json")
+
+
+def test_swapping_team_sides_keeps_fearless_locks(client):
+    draft = {**DRAFT, "format": "bo3", "game_number": 2, "prior_games_picks": [["Aatrox"]]}
+    for blue, red in (("c9", "harbor"), ("harbor", "c9")):
+        response = client.post("/api/draft/evaluate", json={**draft, "blue_team_id": blue, "red_team_id": red})
+        assert response.status_code == 200
+        result = response.json()
+        assert result["locked_champions"] == ["Aatrox"]
+        assert {(alert["side"], alert["team_id"]) for alert in result["depletion_alerts"]} == {
+            ("blue", blue), ("red", red),
+        }
+        blue_name, red_name = ("Cloud9 Kia", "Harbor Nine") if blue == "c9" else ("Harbor Nine", "Cloud9 Kia")
+        base = result["win_probability"]["factors"][0]
+        assert base["detail"].startswith(f"{blue_name} Blue:")
+        assert f"{red_name} Red:" in base["detail"]

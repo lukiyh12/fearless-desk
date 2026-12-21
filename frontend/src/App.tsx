@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, Database, FileOutput, Shield, Swords } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, BarChart3, Database, FileOutput, RotateCw, Shield, Swords } from 'lucide-react';
 import { apiClient, type FearlessApiClient } from './api/client';
 import { FearlessDraftRoom } from './components/FearlessDraftRoom';
 import { MatchPrepExport } from './components/MatchPrepExport';
@@ -20,9 +20,7 @@ import type {
   ChampionMeta,
   CoverageInfo,
   DataSource,
-  DraftEvaluateResponse,
   GameDraftState,
-  HowToWinInsight,
   SeriesFormat,
   TeamAnalytics,
 } from './types/fearless';
@@ -40,87 +38,57 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
   const [coverage, setCoverage] = useState<CoverageInfo>(SYNTHETIC_COVERAGE);
   const [teams, setTeams] = useState<TeamAnalytics[]>(SYNTHETIC_TEAMS);
   const [champions, setChampions] = useState<ChampionMeta[]>(SYNTHETIC_CHAMPIONS);
-  const [hydrated, setHydrated] = useState<boolean>(false);
 
-  // Scouting state (Cloud9 Kia preset first)
-  const [primaryTeamId, setPrimaryTeamId] = useState<string>(SYNTHETIC_TEAMS[0].team_id);
-  const [opponentTeamId, setOpponentTeamId] = useState<string>(SYNTHETIC_TEAMS[1].team_id);
-  const [primaryInsights, setPrimaryInsights] = useState<HowToWinInsight[]>(
-    () => computeTeamScoutingLocally(SYNTHETIC_TEAMS[0]).how_to_win,
-  );
-  const [blueInsights, setBlueInsights] = useState<HowToWinInsight[]>(
-    () => computeTeamScoutingLocally(SYNTHETIC_TEAMS[0]).how_to_win,
-  );
-  const [redInsights, setRedInsights] = useState<HowToWinInsight[]>(
-    () => computeTeamScoutingLocally(SYNTHETIC_TEAMS[1]).how_to_win,
-  );
+  const [connection, setConnection] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [retryCount, setRetryCount] = useState(0);
 
-  // Fearless Draft state
+  const [primaryTeamId, setPrimaryTeamId] = useState(SYNTHETIC_TEAMS[0].team_id);
+  const [opponentTeamId, setOpponentTeamId] = useState(SYNTHETIC_TEAMS[1].team_id);
   const [format, setFormat] = useState<SeriesFormat>('bo5');
-  const [activeGame, setActiveGame] = useState<number>(3);
-  const [blueTeamId, setBlueTeamId] = useState<string>(SYNTHETIC_TEAMS[0].team_id);
-  const [redTeamId, setRedTeamId] = useState<string>(SYNTHETIC_TEAMS[1].team_id);
+  const [activeGame, setActiveGame] = useState(3);
+  const [blueTeamId, setBlueTeamId] = useState(SYNTHETIC_TEAMS[0].team_id);
+  const [redTeamId, setRedTeamId] = useState(SYNTHETIC_TEAMS[1].team_id);
   const [seriesDrafts, setSeriesDrafts] = useState<GameDraftState[]>(() => createSampleSeriesDrafts());
 
-  // Bootstrap from live API if reachable, otherwise remain cleanly on synthetic demo fixture
   useEffect(() => {
     let cancelled = false;
-    async function hydrate() {
-      const health = await client.getHealth();
-      if (cancelled) return;
-      setDataSource(health.data_source);
-      if (health.coverage) setCoverage(health.coverage);
+    setConnection('loading');
 
-      const [loadedTeams, loadedChamps] = await Promise.all([
-        client.getTeams(),
-        client.getChampions(),
-      ]);
-      if (cancelled) return;
-      if (loadedTeams.length > 0) {
+    async function hydrate() {
+      try {
+        const health = await client.getHealth();
+        if (cancelled) return;
+        const [loadedTeams, loadedChamps] = await Promise.all([
+          client.getTeams(),
+          client.getChampions(),
+        ]);
+        if (cancelled) return;
+        const first = loadedTeams[0];
+        const rival = (health.data_source === 'grid_local'
+          ? loadedTeams.slice(1).find((team) => /flyquest/i.test(team.name))
+          : undefined) ?? loadedTeams[1] ?? first;
+        const keepOrDefault = (id: string, fallback: string) =>
+          loadedTeams.some((team) => team.team_id === id) ? id : fallback;
+
+        setPrimaryTeamId((id) => keepOrDefault(id, first?.team_id ?? ''));
+        setBlueTeamId((id) => keepOrDefault(id, first?.team_id ?? ''));
+        setOpponentTeamId((id) => keepOrDefault(id, rival?.team_id ?? ''));
+        setRedTeamId((id) => keepOrDefault(id, rival?.team_id ?? ''));
+        setDataSource(health.data_source);
+        if (health.coverage) setCoverage(health.coverage);
         setTeams(loadedTeams);
-        setPrimaryTeamId(loadedTeams[0].team_id);
-        setBlueTeamId(loadedTeams[0].team_id);
-        if (loadedTeams.length > 1) {
-          const rival =
-            health.data_source === 'grid_local'
-              ? loadedTeams.find((t) => /flyquest/i.test(t.name) && t.team_id !== loadedTeams[0].team_id) ??
-                loadedTeams[1]
-              : loadedTeams[1];
-          setOpponentTeamId(rival.team_id);
-          setRedTeamId(rival.team_id);
-        }
-      }
-      if (loadedChamps.length > 0) {
         setChampions(loadedChamps);
+        setConnection('ready');
+      } catch {
+        if (!cancelled) setConnection('error');
       }
-      setHydrated(true);
     }
+
     void hydrate();
     return () => {
       cancelled = true;
     };
-  }, [client]);
-
-  // Fetch scouting insights for Scouting Dossier focus team and active Draft Blue/Red teams
-  useEffect(() => {
-    if (!hydrated) return;
-    let cancelled = false;
-    async function loadScouting() {
-      const [pRes, bRes, rRes] = await Promise.all([
-        client.getTeamScouting(primaryTeamId),
-        client.getTeamScouting(blueTeamId),
-        client.getTeamScouting(redTeamId),
-      ]);
-      if (cancelled) return;
-      setPrimaryInsights(pRes.how_to_win);
-      setBlueInsights(bRes.how_to_win);
-      setRedInsights(rRes.how_to_win);
-    }
-    void loadScouting();
-    return () => {
-      cancelled = true;
-    };
-  }, [client, hydrated, primaryTeamId, blueTeamId, redTeamId]);
+  }, [client, retryCount]);
 
   const currentDraft = seriesDrafts[activeGame - 1];
 
@@ -146,51 +114,55 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
     };
   }, [format, activeGame, blueTeamId, redTeamId, seriesDrafts, currentDraft]);
 
-  // Immediate deterministic evaluation for zero-latency UI, synced with API when live
+  const blueTeam = teams.find((t) => t.team_id === blueTeamId) ?? teams[0];
+  const redTeam = teams.find((t) => t.team_id === redTeamId) ?? teams[1] ?? teams[0];
+  const primaryTeam = teams.find((t) => t.team_id === primaryTeamId) ?? teams[0];
+  const isLive = dataSource === 'grid_local';
+  const connected = connection === 'ready';
+  const hasMatchup = teams.length >= 2;
+
+  const loadPrimary = useCallback(
+    () => connected && activeTab === 'scouting' && primaryTeamId ? client.getTeamScouting(primaryTeamId) : null,
+    [client, connected, activeTab, primaryTeamId],
+  );
+  const loadMatchup = useCallback(
+    () => connected && activeTab === 'export' && hasMatchup
+      ? Promise.all([client.getTeamScouting(blueTeamId), client.getTeamScouting(redTeamId)])
+      : null,
+    [client, connected, activeTab, hasMatchup, blueTeamId, redTeamId],
+  );
+  const loadEvaluation = useCallback(
+    () => connected && isLive && hasMatchup && activeTab !== 'scouting' ? client.evaluateDraft(draftRequest) : null,
+    [client, connected, isLive, hasMatchup, activeTab, draftRequest],
+  );
+  const loadBrief = useCallback(
+    () => connected && isLive && hasMatchup && activeTab === 'export' ? client.exportBrief(draftRequest) : null,
+    [client, connected, isLive, hasMatchup, activeTab, draftRequest],
+  );
+  const primary = useApiResult(loadPrimary);
+  const matchup = useApiResult(loadMatchup);
+  const liveEvaluation = useApiResult(loadEvaluation);
+  const liveBrief = useApiResult(loadBrief);
+
+  const primaryInsights = primary?.value?.how_to_win ?? localInsights(primaryTeam);
+  const blueInsights = matchup?.value?.[0].how_to_win ?? localInsights(blueTeam);
+  const redInsights = matchup?.value?.[1].how_to_win ?? localInsights(redTeam);
   const localEvaluation = useMemo(
-    () => evaluateDraftLocally(draftRequest, teams, champions),
-    [draftRequest, teams, champions],
+    () => hasMatchup ? evaluateDraftLocally(draftRequest, teams, champions) : null,
+    [draftRequest, hasMatchup, teams, champions],
   );
-  const [liveEvaluation, setLiveEvaluation] = useState<DraftEvaluateResponse | null>(null);
-
-  useEffect(() => {
-    if (!hydrated || dataSource !== 'grid_local') {
-      setLiveEvaluation(null);
-      return;
-    }
-    let cancelled = false;
-    client.evaluateDraft(draftRequest).then((res) => {
-      if (!cancelled) setLiveEvaluation(res);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [client, hydrated, dataSource, draftRequest]);
-
-  const evaluation = liveEvaluation ?? localEvaluation;
-
-  // Brief Markdown (instant local generation, synced with live API if active)
+  const evaluation = liveEvaluation?.value ?? localEvaluation;
   const localBrief = useMemo(
-    () => generateBriefLocally(draftRequest, teams, champions).markdown,
-    [draftRequest, teams, champions],
+    () => hasMatchup && activeTab === 'export' ? generateBriefLocally(draftRequest, teams, champions).markdown : '',
+    [draftRequest, hasMatchup, teams, champions, activeTab],
   );
-  const [liveBrief, setLiveBrief] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!hydrated || dataSource !== 'grid_local') {
-      setLiveBrief(null);
-      return;
-    }
-    let cancelled = false;
-    client.exportBrief(draftRequest).then((res) => {
-      if (!cancelled && res.markdown) setLiveBrief(res.markdown);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [client, hydrated, dataSource, draftRequest]);
-
-  const briefMarkdown = liveBrief ?? localBrief;
+  const briefMarkdown = liveBrief?.value?.markdown ?? localBrief;
+  const apiError = connection === 'error'
+    ? isLive ? 'Could not refresh the API. Showing the last loaded data with local analysis.'
+      : 'Could not load the API. You can keep working with synthetic demo data.'
+    : primary?.error || matchup?.error || liveEvaluation?.error || liveBrief?.error
+      ? 'Could not load API analysis for this view. Showing local analysis instead.'
+      : null;
 
   const handleFormatChange = (nextFormat: SeriesFormat) => {
     setFormat(nextFormat);
@@ -248,11 +220,6 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
     setRedTeamId(blueTeamId);
   };
 
-  const blueTeam = teams.find((t) => t.team_id === blueTeamId) ?? teams[0];
-  const redTeam = teams.find((t) => t.team_id === redTeamId) ?? teams[1] ?? teams[0];
-
-  const isLive = dataSource === 'grid_local';
-
   return (
     <div className="min-h-screen bg-[#0B111C] text-slate-100">
       {/* Top War Room Navigation */}
@@ -279,7 +246,7 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
           </div>
 
           {/* 3 Crisp View Tabs */}
-          <nav aria-label="Primary views" className="flex items-center gap-1 rounded-xl border border-[#1F2E46] bg-[#111A2B] p-1">
+          <nav aria-label="Primary views" className="order-last grid w-full grid-cols-3 gap-1 rounded-xl border border-[#1F2E46] bg-[#111A2B] p-1 md:order-none md:flex md:w-auto">
             <NavTabButton
               active={activeTab === 'scouting'}
               onClick={() => setActiveTab('scouting')}
@@ -319,8 +286,44 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
-        {activeTab === 'scouting' && (
+      <main className="mx-auto max-w-[1440px] space-y-4 px-4 py-4 sm:px-6 sm:py-6">
+        {connection === 'loading' && (
+          <div role="status" className="no-print rounded-xl border border-[#1F2E46] bg-[#111A2B] p-3 text-xs text-slate-300">
+            Checking for API data… {isLive ? 'Last loaded data is still available.' : 'Demo data is ready to use.'}
+            <div aria-hidden="true" className="mt-2 flex gap-2 motion-safe:animate-pulse">
+              <span className="h-2 w-24 rounded bg-[#2C4163]" />
+              <span className="h-2 w-16 rounded bg-[#2C4163]" />
+              <span className="hidden h-2 w-20 rounded bg-[#2C4163] sm:block" />
+            </div>
+          </div>
+        )}
+        {apiError && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100">
+            <p role="alert" className="flex items-start gap-2">
+              <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+              {apiError}
+            </p>
+            <button
+              type="button"
+              onClick={() => setRetryCount((count) => count + 1)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 px-3 py-1.5 text-xs font-semibold hover:bg-amber-500/15"
+            >
+              <RotateCw aria-hidden="true" className="h-3.5 w-3.5" />
+              Retry API
+            </button>
+          </div>
+        )}
+
+        {(teams.length === 0 || (activeTab !== 'scouting' && !hasMatchup)) && (
+          <section className="rounded-xl border border-dashed border-[#2C4163] bg-[#111A2B] p-6 text-sm text-slate-300">
+            <h2 className="mb-1 font-bold text-white">
+              {teams.length === 0 ? 'No team data available' : 'Two teams are needed'}
+            </h2>
+            <p>{teams.length === 0 ? 'The API returned no teams to scout or draft with.' : 'Only one team is available. Open Scouting Dossier to review its history.'}</p>
+          </section>
+        )}
+
+        {activeTab === 'scouting' && primaryTeam && (
           <ScoutingDossier
             teams={teams}
             primaryTeamId={primaryTeamId}
@@ -331,7 +334,7 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
           />
         )}
 
-        {activeTab === 'draft' && (
+        {activeTab === 'draft' && evaluation && (
           <FearlessDraftRoom
             teams={teams}
             champions={champions}
@@ -355,7 +358,7 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
           />
         )}
 
-        {activeTab === 'export' && (
+        {activeTab === 'export' && evaluation && (
           <MatchPrepExport
             blueTeam={blueTeam}
             redTeam={redTeam}
@@ -390,16 +393,36 @@ function NavTabButton({
       type="button"
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
-      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+      className={`inline-flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-center text-[11px] font-bold transition sm:flex-row sm:gap-1.5 sm:px-3 sm:text-xs ${
         active
           ? 'bg-[#00AEEF] text-[#06101B] shadow-sm'
           : 'text-slate-300 hover:bg-[#162238] hover:text-white'
       }`}
     >
       {icon}
-      <span className="whitespace-nowrap">{label}</span>
+      <span>{label}</span>
     </button>
   );
+}
+
+function localInsights(team: TeamAnalytics | undefined) {
+  return team ? computeTeamScoutingLocally(team).how_to_win : [];
+}
+
+function useApiResult<T>(load: () => Promise<T> | null) {
+  const [result, setResult] = useState<{ load: typeof load; value?: T; error?: true } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const request = load();
+    request?.then(
+      (value) => { if (!cancelled) setResult({ load, value }); },
+      () => { if (!cancelled) setResult({ load, error: true }); },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [load]);
+  return result?.load === load ? result : null;
 }
 
 export default App;

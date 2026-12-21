@@ -122,3 +122,94 @@ def test_win_rate_factors_reconcile(cache):
     assert probability["blue_pct"] + probability["red_pct"] == pytest.approx(100)
     assert sum(factor["impact_pct"] for factor in factors) == pytest.approx(probability["blue_pct"] - 50)
     assert probability["delta_from_base"] == pytest.approx(probability["blue_pct"] - 50 - factors[0]["impact_pct"])
+
+
+@pytest.mark.parametrize(("series_format", "last_game"), [("bo3", 3), ("bo5", 5)])
+def test_only_earlier_picks_lock_across_series(cache, series_format, last_game):
+    earlier_picks = ["Aatrox", "Gnar", "Jax", "Renekton"][:last_game - 1]
+    for game_number in range(1, last_game + 1):
+        expected_locks = earlier_picks[:game_number - 1]
+        state = {
+            "format": series_format,
+            "game_number": game_number,
+            "prior_games_picks": [[champion] for champion in expected_locks],
+        }
+        result = evaluate(cache, **state, blue_bans=["Vi"])
+        assert result["locked_champions"] == expected_locks
+        for action in ("recommended_bans", "recommended_picks"):
+            assert not {*expected_locks, "Vi"}.intersection(row["champion"] for row in result[action])
+        if expected_locks:
+            with pytest.raises(DraftError, match=f"{expected_locks[-1]} is Fearless locked"):
+                evaluate(cache, **state, red_picks=[expected_locks[-1]])
+
+
+@pytest.mark.parametrize(("action", "turns"), [
+    ("bans", "BRBRBRRBRB"),
+    ("picks", "BRRBBRRBBR"),
+])
+def test_next_side_through_every_draft_turn(cache, action, turns):
+    slots = {f"{side}_{action}": [] for side in ("blue", "red")}
+    names = [champion["name"] for champion in cache["champions"][:10]]
+    for turn, champion in zip(turns, names, strict=True):
+        side = "blue" if turn == "B" else "red"
+        recommendations = evaluate(cache, **slots)[f"recommended_{action}"]
+        assert recommendations
+        assert all(row["reason"].startswith(f"{side.title()} ") for row in recommendations)
+        slots[f"{side}_{action}"].append(champion)
+
+    assert evaluate(cache, **slots)[f"recommended_{action}"] == []
+
+
+@pytest.mark.parametrize("state", [
+    {"blue_bans": ["Aatrox", " aatrox "]},
+    {"red_picks": ["Aatrox", " aatrox "]},
+    {"blue_picks": ["Aatrox"], "red_picks": [" aatrox "]},
+    {"blue_bans": ["Aatrox"], "red_bans": [" aatrox "]},
+    {"blue_bans": ["Aatrox"], "red_picks": [" aatrox "]},
+])
+def test_duplicate_champion_is_rejected_across_slots(cache, state):
+    with pytest.raises(DraftError, match="^Duplicate champion in current draft: Aatrox$"):
+        evaluate(cache, **state)
+
+
+def test_scouting_no_team_history(cache):
+    team = {
+        **cache["teams"][0],
+        **dict.fromkeys(("games", "wins", "blue_games", "blue_wins", "red_games", "red_wins"), 0),
+        "ban_targets": [],
+        "players": [],
+    }
+    dossier = build_scouting(team)
+    assert dossier["win_rate"] is None
+    for side in ("blue", "red"):
+        assert dossier["side_splits"][side] == {"games": 0, "wins": 0, "win_rate": None}
+    assert dossier["early_objectives"] == {}
+    assert dossier["duration_profile"]["avg_duration_sec"] is None
+    assert [entry["action_type"] for entry in dossier["how_to_win"]] == ["side_select", "side_select", "game_tempo"]
+    assert all(entry["sample_size"] == 0 and entry["confidence"] == "low" for entry in dossier["how_to_win"])
+
+
+def test_scouting_empty_champion_pool_keeps_player(cache):
+    team = cache["teams"][0]
+    player = {**team["players"][0], "champions": []}
+    dossier = build_scouting({**team, "players": [player]})
+    assert dossier["players"] == [player]
+    assert not any(entry["action_type"] == "champion_pool" for entry in dossier["how_to_win"])
+
+
+def test_scouting_breaks_equal_counts_by_champion_name(cache):
+    team = cache["teams"][0]
+    bans = [{"name": name, "bans_against": 4, "ban_rate": 0.25} for name in ("Zed", "aatrox")]
+    champions = [{"name": name, "games": 4, "wins": wins} for name, wins in (("Zed", 4), ("aatrox", 1))]
+    dossier = build_scouting({
+        **team,
+        "ban_targets": bans,
+        "players": [{**team["players"][0], "champions": champions}],
+    })
+    assert [ban["name"] for ban in dossier["ban_targets"]] == ["aatrox", "Zed"]
+    assert [champion["name"] for champion in dossier["players"][0]["champions"]] == ["aatrox", "Zed"]
+    assert {
+        entry["action_type"]: entry["title"]
+        for entry in dossier["how_to_win"]
+        if entry["action_type"] in {"ban_priority", "champion_pool"}
+    } == {"ban_priority": "Prepare the aatrox branch", "champion_pool": "Plan around aatrox"}
