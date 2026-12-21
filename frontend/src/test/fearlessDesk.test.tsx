@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
 import { createApiClient, type FearlessApiClient } from '../api/client';
@@ -100,6 +100,30 @@ describe('FearlessDesk Coaching War Room', () => {
     await user.keyboard('2');
     expect(screen.getByRole('tab', { name: /^G2/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('validates same-team matchups without retrying or exporting them', async () => {
+    const user = userEvent.setup();
+    const client = makeMockClient('grid_local');
+    const [blue, red] = SYNTHETIC_TEAMS;
+    render(<App client={client} initialTab="draft" />);
+    await waitFor(() => expect(client.evaluateDraft).toHaveBeenCalledTimes(1));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Red side team' }), blue.team_id);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Pick two different teams for Blue and Red.');
+    expect(screen.queryByRole('button', { name: 'Retry API' })).not.toBeInTheDocument();
+    expect(client.evaluateDraft).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Match Prep Export' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('in the Fearless Draft War Room');
+    expect(client.exportBrief).not.toHaveBeenCalled();
+    expect(client.evaluateDraft).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Fearless Draft War Room' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Red side team' }), red.team_id);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(client.evaluateDraft).toHaveBeenCalledTimes(2);
+    expect(client.evaluateDraft).toHaveBeenLastCalledWith(expect.objectContaining({ red_team_id: red.team_id }));
   });
 
   it('shows an empty-state instead of demo teams when the API returns none', async () => {

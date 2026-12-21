@@ -120,24 +120,26 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
   const isLive = dataSource === 'grid_local';
   const connected = connection === 'ready';
   const hasMatchup = teams.length >= 2;
+  const sameTeamMatchup = hasMatchup && blueTeamId === redTeamId;
+  const canAnalyzeMatchup = hasMatchup && !sameTeamMatchup;
 
   const loadPrimary = useCallback(
     () => connected && activeTab === 'scouting' && primaryTeamId ? client.getTeamScouting(primaryTeamId) : null,
     [client, connected, activeTab, primaryTeamId],
   );
   const loadMatchup = useCallback(
-    () => connected && activeTab === 'export' && hasMatchup
+    () => connected && activeTab === 'export' && canAnalyzeMatchup
       ? Promise.all([client.getTeamScouting(blueTeamId), client.getTeamScouting(redTeamId)])
       : null,
-    [client, connected, activeTab, hasMatchup, blueTeamId, redTeamId],
+    [client, connected, activeTab, canAnalyzeMatchup, blueTeamId, redTeamId],
   );
   const loadEvaluation = useCallback(
-    () => connected && isLive && hasMatchup && activeTab !== 'scouting' ? client.evaluateDraft(draftRequest) : null,
-    [client, connected, isLive, hasMatchup, activeTab, draftRequest],
+    () => connected && isLive && canAnalyzeMatchup && activeTab !== 'scouting' ? client.evaluateDraft(draftRequest) : null,
+    [client, connected, isLive, canAnalyzeMatchup, activeTab, draftRequest],
   );
   const loadBrief = useCallback(
-    () => connected && isLive && hasMatchup && activeTab === 'export' ? client.exportBrief(draftRequest) : null,
-    [client, connected, isLive, hasMatchup, activeTab, draftRequest],
+    () => connected && isLive && canAnalyzeMatchup && activeTab === 'export' ? client.exportBrief(draftRequest) : null,
+    [client, connected, isLive, canAnalyzeMatchup, activeTab, draftRequest],
   );
   const primary = useApiResult(loadPrimary);
   const matchup = useApiResult(loadMatchup);
@@ -153,8 +155,8 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
   );
   const evaluation = liveEvaluation?.value ?? localEvaluation;
   const localBrief = useMemo(
-    () => hasMatchup && activeTab === 'export' ? generateBriefLocally(draftRequest, teams, champions).markdown : '',
-    [draftRequest, hasMatchup, teams, champions, activeTab],
+    () => canAnalyzeMatchup && activeTab === 'export' ? generateBriefLocally(draftRequest, teams, champions).markdown : '',
+    [draftRequest, canAnalyzeMatchup, teams, champions, activeTab],
   );
   const briefMarkdown = liveBrief?.value?.markdown ?? localBrief;
   const apiError = connection === 'error'
@@ -313,6 +315,12 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
             </button>
           </div>
         )}
+        {sameTeamMatchup && activeTab !== 'scouting' && (
+          <p role="alert" className="no-print flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100">
+            <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>Pick two different teams for Blue and Red{activeTab === 'export' ? ' in the Fearless Draft War Room' : ''}.</span>
+          </p>
+        )}
 
         {(teams.length === 0 || (activeTab !== 'scouting' && !hasMatchup)) && (
           <section className="rounded-xl border border-dashed border-[#2C4163] bg-[#111A2B] p-6 text-sm text-slate-300">
@@ -358,7 +366,7 @@ export function App({ client = apiClient, initialTab = 'scouting' }: AppProps) {
           />
         )}
 
-        {activeTab === 'export' && evaluation && (
+        {activeTab === 'export' && canAnalyzeMatchup && evaluation && (
           <MatchPrepExport
             blueTeam={blueTeam}
             redTeam={redTeam}
