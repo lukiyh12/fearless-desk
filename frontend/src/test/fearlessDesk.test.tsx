@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
-import type { FearlessApiClient } from '../api/client';
+import { createApiClient, type FearlessApiClient } from '../api/client';
 import { SYNTHETIC_CHAMPIONS, SYNTHETIC_COVERAGE, SYNTHETIC_TEAMS } from '../data/demoData';
 import {
   computeTeamScoutingLocally,
@@ -33,6 +33,108 @@ function makeMockClient(dataSource: 'grid_local' | 'synthetic_demo' = 'synthetic
 }
 
 describe('FearlessDesk Coaching War Room', () => {
+  it('navigates draft games by keyboard and opens and dismisses the shortcuts guide', async () => {
+    const user = userEvent.setup();
+    render(<App client={makeMockClient()} initialTab="draft" />);
+    await user.keyboard('5');
+    expect(screen.getByRole('tab', { name: /^G5/ })).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard(']');
+    expect(screen.getByRole('tab', { name: /^G5/ })).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('[BracketLeft]');
+    expect(screen.getByRole('tab', { name: /^G4/ })).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'BO3' }));
+    await user.keyboard('5?');
+    expect(screen.getByRole('tab', { name: /^G3/ })).toHaveAttribute('aria-selected', 'true');
+    const guide = screen.getByRole('dialog', { name: 'Draft keyboard shortcuts' });
+    expect(within(guide).getByRole('button', { name: 'Close shortcuts' })).toHaveFocus();
+    expect(guide).toHaveTextContent('1–3');
+    await user.keyboard('{Escape}');
+    expect(guide).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Draft keyboard shortcuts' })).toHaveFocus();
+
+    await user.click(screen.getByTestId('blue-pick-0'));
+    const search = within(screen.getByRole('dialog')).getByRole('textbox');
+    await user.type(search, '1?');
+    expect(search).toHaveValue('1?');
+    expect(screen.getByRole('tab', { name: /^G3/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('dialog', { name: 'Draft keyboard shortcuts' })).not.toBeInTheDocument();
+  });
+
+  it('keeps demo data usable when bootstrap fails and retries over the API', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/api/draft/evaluate')) {
+          return Response.json(evaluateDraftLocally(JSON.parse(String(init?.body)), SYNTHETIC_TEAMS, []));
+        }
+        const payload = url.endsWith('/api/health')
+          ? { status: 'ok', data_source: 'grid_local', coverage: SYNTHETIC_COVERAGE }
+          : url.endsWith('/api/teams') ? SYNTHETIC_TEAMS : [];
+        return Response.json(payload);
+      });
+    try {
+      render(<App client={createApiClient('https://api.example')} initialTab="draft" />);
+      expect(screen.getByText(/checking for API data/i)).toBeInTheDocument();
+      expect(await screen.findByRole('alert')).toHaveTextContent('synthetic demo data');
+      expect(screen.getByTestId('blue-pick-0')).toBeEnabled();
+      await user.click(screen.getByRole('button', { name: 'Retry API' }));
+      await screen.findByText('Live GRID Cache');
+      expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/api/health'))).toHaveLength(2);
+      await user.click(screen.getByTestId('blue-pick-0'));
+      expect(screen.getByText('No champions are available in the current dataset.')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('reports live draft analysis failures without hiding the current draft', async () => {
+    const user = userEvent.setup();
+    const client = makeMockClient('grid_local');
+    vi.mocked(client.evaluateDraft).mockRejectedValueOnce(new Error('API offline'));
+    render(<App client={client} initialTab="draft" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Showing local analysis instead.');
+    await user.keyboard('2');
+    expect(screen.getByRole('tab', { name: /^G2/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('validates same-team matchups without retrying or exporting them', async () => {
+    const user = userEvent.setup();
+    const client = makeMockClient('grid_local');
+    const [blue, red] = SYNTHETIC_TEAMS;
+    render(<App client={client} initialTab="draft" />);
+    await waitFor(() => expect(client.evaluateDraft).toHaveBeenCalledTimes(1));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Red side team' }), blue.team_id);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Pick two different teams for Blue and Red.');
+    expect(screen.queryByRole('button', { name: 'Retry API' })).not.toBeInTheDocument();
+    expect(client.evaluateDraft).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Match Prep Export' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('in the Fearless Draft War Room');
+    expect(client.exportBrief).not.toHaveBeenCalled();
+    expect(client.evaluateDraft).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Fearless Draft War Room' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Red side team' }), red.team_id);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(client.evaluateDraft).toHaveBeenCalledTimes(2);
+    expect(client.evaluateDraft).toHaveBeenLastCalledWith(expect.objectContaining({ red_team_id: red.team_id }));
+  });
+
+  it('shows an empty-state instead of demo teams when the API returns none', async () => {
+    const client = makeMockClient('grid_local');
+    vi.mocked(client.getTeams).mockResolvedValue([]);
+    render(<App client={client} initialTab="draft" />);
+    expect(await screen.findByRole('heading', { name: 'No team data available' })).toBeInTheDocument();
+    expect(screen.queryByTestId('blue-pick-0')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('shows Demo Data (Synthetic) badge by default and Live GRID Cache when backend reports grid_local', async () => {
     const offlineClient = makeMockClient('synthetic_demo');
     const { unmount } = render(<App client={offlineClient} />);

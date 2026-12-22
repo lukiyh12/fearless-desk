@@ -115,6 +115,7 @@ export function ScoutingDossier({
 
   const primaryWr = primaryStats.games > 0 ? primaryStats.wins / primaryStats.games : 0;
   const oppWr = oppStats.games > 0 ? oppStats.wins / oppStats.games : 0;
+  const hasChampionHistory = primaryTeam.players.some((player) => player.champions.length > 0);
 
   const objectiveBars = [
     {
@@ -191,7 +192,7 @@ export function ScoutingDossier({
       <section className="rounded-xl border border-[#1F2E46] bg-[#111A2B] p-4">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-3">
-            <div>
+            <div className="min-w-0 max-w-full">
               <label
                 htmlFor="primary-team-select"
                 className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400"
@@ -205,7 +206,7 @@ export function ScoutingDossier({
                   onSelectPrimaryTeam(e.target.value);
                   setSelectedChamp(null);
                 }}
-                className="mt-1 rounded-lg border border-[#00AEEF]/40 bg-[#0B111C] px-3 py-2 text-sm font-semibold text-white focus:border-[#00AEEF] focus:outline-none focus:ring-1 focus:ring-[#00AEEF]"
+                className="mt-1 max-w-full rounded-lg border border-[#00AEEF]/40 bg-[#0B111C] px-3 py-2 text-sm font-semibold text-white focus:border-[#00AEEF] focus:outline-none focus:ring-1 focus:ring-[#00AEEF]"
               >
                 {teams.map((t) => (
                   <option key={t.team_id} value={t.team_id}>
@@ -217,7 +218,7 @@ export function ScoutingDossier({
 
             <span className="mt-5 text-xs font-bold uppercase tracking-widest text-slate-500">VS</span>
 
-            <div>
+            <div className="min-w-0 max-w-full">
               <label
                 htmlFor="opponent-team-select"
                 className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400"
@@ -228,7 +229,7 @@ export function ScoutingDossier({
                 id="opponent-team-select"
                 value={opponentTeam.team_id}
                 onChange={(e) => onSelectOpponentTeam(e.target.value)}
-                className="mt-1 rounded-lg border border-[#2C4163] bg-[#0B111C] px-3 py-2 text-sm font-semibold text-slate-100 focus:border-[#00AEEF] focus:outline-none focus:ring-1 focus:ring-[#00AEEF]"
+                className="mt-1 max-w-full rounded-lg border border-[#2C4163] bg-[#0B111C] px-3 py-2 text-sm font-semibold text-slate-100 focus:border-[#00AEEF] focus:outline-none focus:ring-1 focus:ring-[#00AEEF]"
               >
                 {teams.map((t) => (
                   <option key={t.team_id} value={t.team_id}>
@@ -511,6 +512,9 @@ export function ScoutingDossier({
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  {hasChampionHistory && player.champions.length === 0 && (
+                    <p className="text-xs text-slate-400">No champion history for this player.</p>
+                  )}
                   {player.champions.map((champ) => {
                     const wr = champ.games > 0 ? champ.wins / champ.games : 0;
                     const isSelected =
@@ -604,7 +608,9 @@ export function ScoutingDossier({
             </div>
           ) : (
             <div className="mt-4 rounded-lg border border-dashed border-[#2C4163] bg-[#0B111C]/50 px-4 py-3 text-xs text-slate-400">
-              Select a champion above to inspect player win rate, KDA, kill participation, damage share, and sample size.
+              {hasChampionHistory
+                ? 'Select a champion above to inspect player win rate, KDA, kill participation, damage share, and sample size.'
+                : 'No player champion history is available for this team.'}
             </div>
           )}
         </div>

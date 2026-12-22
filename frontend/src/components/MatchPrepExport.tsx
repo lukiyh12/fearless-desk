@@ -143,7 +143,7 @@ export function MatchPrepExport({
         <section className="rounded-xl border border-[#1F2E46] bg-[#0B111C] p-5">
           <pre
             data-testid="raw-markdown-preview"
-            className="overflow-x-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-200"
+            className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-slate-200"
           >
             {markdown}
           </pre>

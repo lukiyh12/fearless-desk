@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -80,10 +80,54 @@ export function FearlessDraftRoom({
   const [waterfallOpen, setWaterfallOpen] = useState(true);
   const [recTab, setRecTab] = useState<'bans' | 'picks'>('bans');
   const [applyFeedback, setApplyFeedback] = useState<string | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const shortcutsButton = useRef<HTMLButtonElement>(null);
+  const closeShortcutsButton = useRef<HTMLButtonElement>(null);
 
   const maxGames = format === 'bo3' ? 3 : 5;
   const gameIdx = activeGame - 1;
   const currentDraft = seriesDrafts[gameIdx];
+
+  useEffect(() => {
+    if (shortcutsOpen) closeShortcutsButton.current?.focus();
+  }, [shortcutsOpen]);
+
+  function closeShortcuts() {
+    setShortcutsOpen(false);
+    shortcutsButton.current?.focus();
+  }
+
+  useEffect(() => {
+    function handleShortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || drawerSlot) return;
+      if (shortcutsOpen && event.key === 'Escape') {
+        event.preventDefault();
+        closeShortcuts();
+        return;
+      }
+      const target = event.target;
+      if (target instanceof HTMLElement && (
+        target.isContentEditable || target.closest('input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])')
+      )) return;
+      if (event.key === '?') {
+        event.preventDefault();
+        if (shortcutsOpen) closeShortcuts();
+        else setShortcutsOpen(true);
+        return;
+      }
+      if (shortcutsOpen) return;
+      const nextGame = event.key === '[' ? activeGame - 1
+        : event.key === ']' ? activeGame + 1
+        : /^[1-5]$/.test(event.key) ? Number(event.key)
+        : null;
+      if (nextGame !== null && nextGame >= 1 && nextGame <= maxGames) {
+        event.preventDefault();
+        onActiveGameChange(nextGame);
+      }
+    }
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, [activeGame, drawerSlot, maxGames, onActiveGameChange, shortcutsOpen]);
 
   const blueTeam = useMemo(
     () => teams.find((t) => t.team_id === blueTeamId) ?? teams[0],
@@ -180,7 +224,7 @@ export function FearlessDraftRoom({
       <section className="rounded-xl border border-[#1F2E46] bg-[#111A2B] p-4">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           {/* Format & Game Tabs */}
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex flex-wrap items-center gap-3">
             <div
               role="group"
               aria-label="Series format"
@@ -220,19 +264,58 @@ export function FearlessDraftRoom({
                     role="tab"
                     aria-selected={active}
                     onClick={() => onActiveGameChange(g)}
-                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-mono text-xs font-bold transition ${
+                    className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 font-mono text-xs font-bold transition sm:px-3 ${
                       active
                         ? 'bg-[#1E3A5F] text-white ring-1 ring-[#00AEEF]'
                         : 'text-slate-400 hover:bg-[#162238] hover:text-slate-100'
                     }`}
                   >
                     <span>G{g}</span>
-                    <span className="text-[10px] font-normal text-slate-400 tabular-nums">
+                    <span className="hidden text-[10px] font-normal text-slate-400 tabular-nums sm:inline">
                       {pickCount}/10
                     </span>
                   </button>
                 );
               })}
+            </div>
+            <div className="sm:relative">
+              <button
+                ref={shortcutsButton}
+                type="button"
+                aria-label="Draft keyboard shortcuts"
+                aria-expanded={shortcutsOpen}
+                aria-haspopup="dialog"
+                aria-keyshortcuts="?"
+                onClick={() => shortcutsOpen ? closeShortcuts() : setShortcutsOpen(true)}
+                className="rounded-lg border border-[#2C4163] bg-[#0B111C] px-2.5 py-1.5 font-mono text-xs font-bold text-slate-300 hover:border-[#00AEEF] hover:text-white"
+              >
+                ?
+              </button>
+              {shortcutsOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Draft keyboard shortcuts"
+                  className="absolute left-0 top-full z-30 mt-2 w-60 max-w-full rounded-lg border border-[#2C4163] bg-[#111A2B] p-3 text-xs text-slate-300 shadow-xl sm:left-auto sm:right-0 sm:max-w-none"
+                >
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h2 className="font-bold text-white">Draft shortcuts</h2>
+                    <button
+                      ref={closeShortcutsButton}
+                      type="button"
+                      onClick={closeShortcuts}
+                      aria-label="Close shortcuts"
+                      className="rounded p-1 hover:bg-[#162238] hover:text-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <dl className="grid grid-cols-[4rem_1fr] gap-2">
+                    <dt><kbd>1</kbd>–<kbd>{maxGames}</kbd></dt><dd>Jump to a game</dd>
+                    <dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Previous / next game</dd>
+                    <dt><kbd>?</kbd> / <kbd>Esc</kbd></dt><dd>Toggle / close this guide</dd>
+                  </dl>
+                </div>
+              )}
             </div>
           </div>
 
@@ -242,7 +325,7 @@ export function FearlessDraftRoom({
               aria-label="Blue side team"
               value={blueTeam.team_id}
               onChange={(e) => onBlueTeamChange(e.target.value)}
-              className="rounded-lg border border-[#3B82F6]/50 bg-[#0B111C] px-2.5 py-1.5 text-xs font-semibold text-[#93C5FD] focus:border-[#3B82F6] focus:outline-none"
+              className="min-w-0 max-w-full rounded-lg border border-[#3B82F6]/50 bg-[#0B111C] px-2.5 py-1.5 text-xs font-semibold text-[#93C5FD] focus:border-[#3B82F6] focus:outline-none"
             >
               {teams.map((t) => (
                 <option key={t.team_id} value={t.team_id}>
@@ -265,7 +348,7 @@ export function FearlessDraftRoom({
               aria-label="Red side team"
               value={redTeam.team_id}
               onChange={(e) => onRedTeamChange(e.target.value)}
-              className="rounded-lg border border-[#EF4444]/50 bg-[#0B111C] px-2.5 py-1.5 text-xs font-semibold text-[#FCA5A5] focus:border-[#EF4444] focus:outline-none"
+              className="min-w-0 max-w-full rounded-lg border border-[#EF4444]/50 bg-[#0B111C] px-2.5 py-1.5 text-xs font-semibold text-[#FCA5A5] focus:border-[#EF4444] focus:outline-none"
             >
               {teams.map((t) => (
                 <option key={t.team_id} value={t.team_id}>
@@ -300,7 +383,7 @@ export function FearlessDraftRoom({
         className="rounded-xl border border-rose-500/30 bg-[#111A2B] px-4 py-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Lock className="h-4 w-4 text-rose-400" />
             <h2 className="text-xs font-bold uppercase tracking-wider text-rose-200">
               Fearless Locked Champions (Prior Games G1–G{Math.max(1, activeGame - 1)})
@@ -362,12 +445,12 @@ export function FearlessDraftRoom({
 
         {/* Tug-of-war bar */}
         <div className="mt-3">
-          <div className="mb-1.5 flex items-baseline justify-between font-mono tabular-nums">
-            <div className="flex items-baseline gap-2">
+          <div className="mb-1.5 grid grid-cols-2 gap-2 font-mono tabular-nums">
+            <div className="flex min-w-0 flex-col items-start sm:flex-row sm:items-baseline sm:gap-2">
               <span className="text-xs font-bold uppercase text-[#60A5FA]">{blueTeam.name}</span>
               <span className="text-xl font-extrabold text-[#3B82F6]">{wp.blue_pct.toFixed(1)}%</span>
             </div>
-            <div className="flex items-baseline gap-2">
+            <div className="flex min-w-0 flex-col-reverse items-end text-right sm:flex-row sm:items-baseline sm:justify-end sm:gap-2">
               <span className="text-xl font-extrabold text-[#EF4444]">{wp.red_pct.toFixed(1)}%</span>
               <span className="text-xs font-bold uppercase text-[#FCA5A5]">{redTeam.name}</span>
             </div>
@@ -432,7 +515,7 @@ export function FearlessDraftRoom({
       {/* Main 3-Column Draft Board + Intelligence Column */}
       <section className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         {/* BLUE SIDE BOARD */}
-        <div className="rounded-xl border border-[#3B82F6]/35 bg-[#111A2B] p-4 xl:col-span-4">
+        <div className="min-w-0 rounded-xl border border-[#3B82F6]/35 bg-[#111A2B] p-4 xl:col-span-4">
           <div className="mb-3 flex items-center justify-between border-b border-[#1F2E46] pb-2.5">
             <div>
               <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#60A5FA]">
@@ -495,7 +578,7 @@ export function FearlessDraftRoom({
         </div>
 
         {/* CENTER INTELLIGENCE: Pool Depletion Alerts + Top-5 Recommendations */}
-        <div className="space-y-5 xl:col-span-4">
+        <div className="order-last min-w-0 space-y-5 xl:order-none xl:col-span-4">
           {/* Pool Depletion Alerts */}
           <div className="rounded-xl border border-[#1F2E46] bg-[#111A2B] p-4">
             <div className="mb-3 flex items-center justify-between">
@@ -563,7 +646,7 @@ export function FearlessDraftRoom({
                     key={rec.champion}
                     className="rounded-lg border border-[#1F2E46] bg-[#0B111C]/80 p-2.5"
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-[11px] font-bold text-slate-500">
                           #{i + 1}
@@ -612,7 +695,7 @@ export function FearlessDraftRoom({
         </div>
 
         {/* RED SIDE BOARD */}
-        <div className="rounded-xl border border-[#EF4444]/35 bg-[#111A2B] p-4 xl:col-span-4">
+        <div className="min-w-0 rounded-xl border border-[#EF4444]/35 bg-[#111A2B] p-4 xl:col-span-4">
           <div className="mb-3 flex items-center justify-between border-b border-[#1F2E46] pb-2.5">
             <div>
               <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#FCA5A5]">

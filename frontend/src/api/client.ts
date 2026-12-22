@@ -1,9 +1,3 @@
-import { SYNTHETIC_CHAMPIONS, SYNTHETIC_COVERAGE, SYNTHETIC_TEAMS } from '../data/demoData';
-import {
-  computeTeamScoutingLocally,
-  evaluateDraftLocally,
-  generateBriefLocally,
-} from '../engine/localEvaluator';
 import type {
   BriefExportRequest,
   BriefExportResponse,
@@ -200,188 +194,111 @@ export interface FearlessApiClient {
 }
 
 export function createApiClient(baseUrl = getApiBaseUrl()): FearlessApiClient {
-  let backendAvailable: boolean | null = null;
-  let cachedTeams: TeamAnalytics[] = SYNTHETIC_TEAMS;
-  let cachedChampions: ChampionMeta[] = SYNTHETIC_CHAMPIONS;
-
-  const isBackendReachable = async (): Promise<boolean> => {
-    if (backendAvailable !== null) return backendAvailable;
-    try {
-      await fetchJsonWithTimeout<HealthResponse>(`${baseUrl}/api/health`, undefined, 1200);
-      backendAvailable = true;
-    } catch {
-      backendAvailable = false;
-    }
-    return backendAvailable;
-  };
+  let cachedTeams: TeamAnalytics[] = [];
+  let cachedChampions: ChampionMeta[] = [];
 
   return {
-    async getHealth(): Promise<HealthResponse> {
-      try {
-        const res = await fetchJsonWithTimeout<HealthResponse>(`${baseUrl}/api/health`, undefined, 1200);
-        backendAvailable = true;
-        return res;
-      } catch {
-        backendAvailable = false;
-        return {
-          status: 'ok',
-          data_source: 'synthetic_demo',
-          coverage: SYNTHETIC_COVERAGE,
-        };
-      }
-    },
+    getHealth: () => fetchJsonWithTimeout<HealthResponse>(`${baseUrl}/api/health`, undefined, 1200),
 
     async getTeams(): Promise<TeamAnalytics[]> {
-      if (!(await isBackendReachable())) {
-        return SYNTHETIC_TEAMS;
-      }
-      try {
-        const raw = await fetchJsonWithTimeout<TeamAnalytics[] | { teams: TeamAnalytics[] }>(
-          `${baseUrl}/api/teams`,
-        );
-        const list = Array.isArray(raw) ? raw : raw.teams;
-        if (Array.isArray(list) && list.length > 0) {
-          cachedTeams = list.map((t) => ({
-            ...t,
-            tag: t.tag ?? deriveTeamTag(t.name),
-            region: t.region ?? (t.events?.[0]?.split(' ')[0] || 'PRO'),
-          }));
-          return cachedTeams;
-        }
-      } catch {
-        backendAvailable = false;
-      }
-      return SYNTHETIC_TEAMS;
+      const raw = await fetchJsonWithTimeout<TeamAnalytics[] | { teams: TeamAnalytics[] }>(
+        `${baseUrl}/api/teams`,
+      );
+      const list = Array.isArray(raw) ? raw : raw.teams;
+      cachedTeams = list.map((t) => ({
+        ...t,
+        tag: t.tag ?? deriveTeamTag(t.name),
+        region: t.region ?? (t.events?.[0]?.split(' ')[0] || 'PRO'),
+      }));
+      return cachedTeams;
     },
 
     async getTeamScouting(teamId: string): Promise<TeamScoutingResponse> {
-      if (await isBackendReachable()) {
-        try {
-          const raw = await fetchJsonWithTimeout<Record<string, unknown>>(
-            `${baseUrl}/api/teams/${encodeURIComponent(teamId)}/scouting`,
-          );
-          if (raw && Array.isArray(raw.how_to_win)) {
-            const actionMap: Record<string, TeamScoutingResponse['how_to_win'][number]['action_type']> = {
-              side_select: 'SIDE',
-              objective_setup: 'OBJECTIVE',
-              ban_priority: 'BAN',
-              champion_pool: 'FEARLESS',
-              game_tempo: 'MACRO',
-              BAN: 'BAN',
-              OBJECTIVE: 'OBJECTIVE',
-              EARLY: 'EARLY',
-              MACRO: 'MACRO',
-              FEARLESS: 'FEARLESS',
-              SIDE: 'SIDE',
-            };
-            const rawTeam = (
-              raw.team && typeof raw.team === 'object' ? raw.team : raw
-            ) as Partial<TeamAnalytics>;
-            const name = String(rawTeam.name ?? teamId);
-            const normalizedTeam: TeamAnalytics = {
-              ...(rawTeam as TeamAnalytics),
-              tag: rawTeam.tag ?? deriveTeamTag(name),
-              region: rawTeam.region ?? (rawTeam.events?.[0]?.split(' ')[0] || 'PRO'),
-            };
-            const insights = (raw.how_to_win as Array<Record<string, unknown>>).map((ins) => {
-              const rawAction = String(ins.action_type ?? 'MACRO');
-              const conf = String(ins.confidence ?? 'medium').toLowerCase();
-              return {
-                title: String(ins.title ?? ''),
-                summary: String(ins.summary ?? ''),
-                evidence: String(ins.evidence ?? ''),
-                sample_size: typeof ins.sample_size === 'number' ? ins.sample_size : 0,
-                confidence: (conf === 'high' || conf === 'low' ? conf : 'medium') as 'high' | 'medium' | 'low',
-                action_type: actionMap[rawAction] ?? 'MACRO',
-              };
-            });
-            return { team: normalizedTeam, how_to_win: insights };
-          }
-        } catch {
-          // Fall back cleanly to local scouting calculation
-        }
-      }
-      const team = cachedTeams.find((t) => t.team_id === teamId) ?? SYNTHETIC_TEAMS[0];
-      return computeTeamScoutingLocally(team);
+      const raw = await fetchJsonWithTimeout<Record<string, unknown>>(
+        `${baseUrl}/api/teams/${encodeURIComponent(teamId)}/scouting`,
+      );
+      if (!raw || !Array.isArray(raw.how_to_win)) throw new Error('Invalid scouting response');
+      const actionMap: Record<string, TeamScoutingResponse['how_to_win'][number]['action_type']> = {
+        side_select: 'SIDE',
+        objective_setup: 'OBJECTIVE',
+        ban_priority: 'BAN',
+        champion_pool: 'FEARLESS',
+        game_tempo: 'MACRO',
+        BAN: 'BAN',
+        OBJECTIVE: 'OBJECTIVE',
+        EARLY: 'EARLY',
+        MACRO: 'MACRO',
+        FEARLESS: 'FEARLESS',
+        SIDE: 'SIDE',
+      };
+      const rawTeam = (
+        raw.team && typeof raw.team === 'object' ? raw.team : raw
+      ) as Partial<TeamAnalytics>;
+      const name = String(rawTeam.name ?? teamId);
+      const normalizedTeam: TeamAnalytics = {
+        ...(rawTeam as TeamAnalytics),
+        tag: rawTeam.tag ?? deriveTeamTag(name),
+        region: rawTeam.region ?? (rawTeam.events?.[0]?.split(' ')[0] || 'PRO'),
+      };
+      const insights = (raw.how_to_win as Array<Record<string, unknown>>).map((ins) => {
+        const rawAction = String(ins.action_type ?? 'MACRO');
+        const conf = String(ins.confidence ?? 'medium').toLowerCase();
+        return {
+          title: String(ins.title ?? ''),
+          summary: String(ins.summary ?? ''),
+          evidence: String(ins.evidence ?? ''),
+          sample_size: typeof ins.sample_size === 'number' ? ins.sample_size : 0,
+          confidence: (conf === 'high' || conf === 'low' ? conf : 'medium') as 'high' | 'medium' | 'low',
+          action_type: actionMap[rawAction] ?? 'MACRO',
+        };
+      });
+      return { team: normalizedTeam, how_to_win: insights };
     },
 
     async getChampions(): Promise<ChampionMeta[]> {
-      if (!(await isBackendReachable())) {
-        return SYNTHETIC_CHAMPIONS;
-      }
-      try {
-        const raw = await fetchJsonWithTimeout<ChampionMeta[] | { champions: ChampionMeta[] }>(
-          `${baseUrl}/api/champions`,
-        );
-        const list = Array.isArray(raw) ? raw : raw.champions;
-        if (Array.isArray(list) && list.length > 0) {
-          cachedChampions = list;
-          return cachedChampions;
-        }
-      } catch {
-        backendAvailable = false;
-      }
-      return SYNTHETIC_CHAMPIONS;
+      const raw = await fetchJsonWithTimeout<ChampionMeta[] | { champions: ChampionMeta[] }>(
+        `${baseUrl}/api/champions`,
+      );
+      const list = Array.isArray(raw) ? raw : raw.champions;
+      if (!Array.isArray(list)) throw new Error('Invalid champions response');
+      cachedChampions = list;
+      return cachedChampions;
     },
 
     async evaluateDraft(req: DraftEvaluateRequest): Promise<DraftEvaluateResponse> {
-      if (await isBackendReachable()) {
-        try {
-          const raw = await fetchJsonWithTimeout<Record<string, unknown>>(
-            `${baseUrl}/api/draft/evaluate`,
-            {
-              method: 'POST',
-              body: JSON.stringify(req),
-            },
-          );
-          if (raw && raw.win_probability) {
-            return normalizeEvaluateResponse(raw, req, cachedTeams, cachedChampions);
-          }
-        } catch {
-          // Fall back cleanly to local deterministic evaluator
-        }
-      }
-      return evaluateDraftLocally(req, cachedTeams, cachedChampions);
+      const raw = await fetchJsonWithTimeout<Record<string, unknown>>(
+        `${baseUrl}/api/draft/evaluate`,
+        { method: 'POST', body: JSON.stringify(req) },
+      );
+      if (!raw?.win_probability) throw new Error('Invalid draft evaluation response');
+      return normalizeEvaluateResponse(raw, req, cachedTeams, cachedChampions);
     },
 
     async exportBrief(req: BriefExportRequest): Promise<BriefExportResponse> {
-      if (await isBackendReachable()) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 1500);
-        try {
-          const res = await fetch(`${baseUrl}/api/brief/export`, {
-            method: 'POST',
-            signal: controller.signal,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(req),
-          });
-          if (res.ok) {
-            const contentType = res.headers.get('content-type') ?? '';
-            const rawText = await res.text();
-            if (contentType.includes('application/json')) {
-              const parsed = JSON.parse(rawText) as Partial<BriefExportResponse>;
-              if (typeof parsed.markdown === 'string') {
-                return {
-                  markdown: parsed.markdown,
-                  generated_at: parsed.generated_at ?? new Date().toISOString(),
-                  data_source: parsed.data_source ?? 'grid_local',
-                };
-              }
-            } else if (rawText.trim().length > 0) {
-              return {
-                markdown: rawText,
-                generated_at: new Date().toISOString(),
-                data_source: 'grid_local',
-              };
-            }
-          }
-        } catch {
-          // Fall back to local brief export
-        } finally {
-          clearTimeout(timer);
-        }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1500);
+      try {
+        const res = await fetch(`${baseUrl}/api/brief/export`, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(req),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+        const contentType = res.headers.get('content-type') ?? '';
+        const rawText = await res.text();
+        const parsed = contentType.includes('application/json')
+          ? JSON.parse(rawText) as Partial<BriefExportResponse>
+          : { markdown: rawText };
+        if (!parsed?.markdown?.trim()) throw new Error('Invalid brief response');
+        return {
+          markdown: parsed.markdown,
+          generated_at: parsed.generated_at ?? new Date().toISOString(),
+          data_source: parsed.data_source ?? 'grid_local',
+        };
+      } finally {
+        clearTimeout(timer);
       }
-      return generateBriefLocally(req, cachedTeams, cachedChampions);
     },
   };
 }
